@@ -11,9 +11,12 @@ import {
   Mic,
   Printer,
   Settings2,
+  Smartphone,
+  WifiOff,
 } from 'lucide-react';
 import { ClassInsightsModal } from './components/ClassInsightsModal';
 import { OralInterviewCard } from './components/OralInterviewCard';
+import { PiiPreviewModal } from './components/PiiPreviewModal';
 import { PrintRecordSheet } from './components/PrintRecordSheet';
 import { ReportUploadPanel } from './components/ReportUploadPanel';
 import { SimilarityDiffModal } from './components/SimilarityDiffModal';
@@ -23,6 +26,7 @@ import {
 } from './components/StudentQuestionDisplay';
 import { StudentQueueSidebar } from './components/StudentQueueSidebar';
 import { useOralProbeSession } from './hooks/useOralProbeSession';
+import { usePwaStatus } from './hooks/usePwaStatus';
 import { useStudentDisplayBroadcaster } from './hooks/useStudentDisplaySync';
 import { getStudentSimilaritySummary } from './services/analyzer/internalSimilarity';
 import { downloadIndividualNoticesZip } from './services/export/individualNoticeHwpxBuilder';
@@ -49,6 +53,7 @@ export function App() {
 function TeacherWorkspaceApp() {
   const session = useOralProbeSession();
   const displaySync = useStudentDisplayBroadcaster();
+  const pwa = usePwaStatus();
 
   const [activeView, setActiveView] = useState<ActiveView>('setup');
   const [activeDiffAlert, setActiveDiffAlert] = useState<SimilarityAlert | null>(null);
@@ -56,6 +61,7 @@ function TeacherWorkspaceApp() {
     null
   );
   const [insightsOpen, setInsightsOpen] = useState(false);
+  const [piiPreviewOpen, setPiiPreviewOpen] = useState(false);
   const [exportToast, setExportToast] = useState<string>('');
   const [isExportingHwpx, setIsExportingHwpx] = useState(false);
 
@@ -202,8 +208,29 @@ function TeacherWorkspaceApp() {
             </button>
           </nav>
 
-          {/* 우측 컨트롤: 인사이트/세특 + 실명 표시 토글 + 출력 버튼 */}
+          {/* 우측 컨트롤: 오프라인/PWA 설치 + 인사이트/세특 + 실명 표시 토글 + 출력 버튼 */}
           <div className="flex flex-wrap items-center gap-1.5">
+            {!pwa.isOnline && (
+              <span className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800">
+                <WifiOff className="h-3.5 w-3.5" />
+                오프라인 면담 모드
+              </span>
+            )}
+
+            {pwa.canInstall && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await pwa.triggerInstall();
+                  if (ok) showToast('AuthProbe 태블릿/데스크톱 앱으로 설치되었습니다.');
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                앱 설치
+              </button>
+            )}
+
             {session.reports.length > 0 && (
               <button
                 type="button"
@@ -359,6 +386,7 @@ function TeacherWorkspaceApp() {
             onClearSession={session.clearAllSession}
             onGoToInterview={() => setActiveView('interview')}
             onOpenSimilarityAlert={(alert) => setActiveDiffAlert(alert)}
+            onOpenPiiPreview={() => setPiiPreviewOpen(true)}
           />
         ) : (
           <div className="mx-auto max-w-[1440px] px-4 py-4 sm:px-6">
@@ -501,6 +529,21 @@ function TeacherWorkspaceApp() {
           showToast(msg);
         }}
         onDownloadIndividualZip={() => void handleExportIndividualZip()}
+      />
+
+      {/* 전송 전 Zero-PII 익명화 전수 검사 프리뷰 모달 */}
+      <PiiPreviewModal
+        open={piiPreviewOpen}
+        reports={session.sortedReports}
+        identities={session.identities}
+        customRedactTerms={session.config.customRedactTerms}
+        hasApiKey={Boolean(session.apiKey.trim())}
+        onClose={() => setPiiPreviewOpen(false)}
+        onApplyCustomTerms={(terms) => {
+          void session.applyCustomRedactTerms(terms);
+          showToast(`추가 비식별어(${terms.length}개)가 전체 보고서에 재적용되었습니다.`);
+        }}
+        onProceedToGemini={() => void session.startGeminiAnalysis(false)}
       />
 
       {/* A4 인쇄 전용 기록지 */}

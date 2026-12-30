@@ -9,6 +9,7 @@ import { buildLocalFallbackFeedbackDraft } from '../services/gemini/feedbackDraf
 import {
   parseIdentityFromFileName,
   redactReportText,
+  scanResidualPiiRisks,
 } from '../services/parsers/reportAnonymizer';
 import {
   parseAnonymousArchiveJson,
@@ -149,5 +150,23 @@ describe('AuthProbe v2.0 확장 기능 통합 단위 테스트', () => {
     expect(doc.getElementsByTagName('parsererror').length).toBe(0);
     expect(sectionXml).toContain('학생 확인 서명');
     expect(sectionXml).toContain('&lt;64% &amp; 열분해&gt;');
+  });
+
+  it('전송 전 Zero-PII 전수 검사기(scanResidualPiiRisks)가 안전한 본문은 0건, 잔존 실명·연락처는 즉시 탐지한다', () => {
+    const demo = buildSampleDataset();
+    // 정상 익명화된 샘플 10건은 잔존 PII 0건
+    expect(scanResidualPiiRisks(demo.reports, demo.identities)).toHaveLength(0);
+
+    // 실명/이메일이 강제로 주입된 경우 즉시 탐지
+    const riskyFindings = scanResidualPiiRisks(
+      [
+        {
+          anonId: '학생 01',
+          redactedText: '김도윤 학생의 연락처는 010-1234-5678, test@school.kr 입니다.',
+        },
+      ],
+      demo.identities
+    );
+    expect(riskyFindings.length).toBeGreaterThanOrEqual(3);
   });
 });

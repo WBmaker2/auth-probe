@@ -77,6 +77,7 @@ interface ReportUploadPanelProps {
   onClearSession: () => void;
   onGoToInterview: () => void;
   onOpenSimilarityAlert: (alert: SimilarityAlert) => void;
+  onOpenPiiPreview: () => void;
 }
 
 export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
@@ -119,6 +120,7 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
   onClearSession,
   onGoToInterview,
   onOpenSimilarityAlert,
+  onOpenPiiPreview,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -675,6 +677,14 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
                     </button>
                   ) : (
                     <>
+                      <button
+                        type="button"
+                        onClick={onOpenPiiPreview}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        전송 전 PII 프리뷰
+                      </button>
                       <button
                         type="button"
                         onClick={() => onStartGemini(false)}

@@ -128,15 +128,26 @@ export const SessionManagerBar: React.FC<SessionManagerBarProps> = ({
           />
 
           {hasReports && (
-            <button
-              type="button"
-              onClick={() => onExportTransfer(true)}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
-              title="교무실 PC에서 분석한 세션 전체를 태블릿으로 옮길 .authprobe.json 파일로 저장합니다."
-            >
-              <Download className="h-3.5 w-3.5 text-indigo-600" />
-              태블릿 이관 저장
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => onExportTransfer(true)}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                title="교무실 PC에서 분석한 세션 전체(실명 포함)를 태블릿으로 옮길 .authprobe.json 파일로 저장합니다."
+              >
+                <Download className="h-3.5 w-3.5 text-indigo-600" />
+                태블릿 이관 (실명)
+              </button>
+              <button
+                type="button"
+                onClick={() => onExportTransfer(false)}
+                className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100"
+                title="실명·학번을 완전히 제외한 익명 전용 .authprobe.json 이관 파일을 저장합니다."
+              >
+                <Download className="h-3.5 w-3.5 text-emerald-600" />
+                익명 이관
+              </button>
+            </>
           )}
 
           <button

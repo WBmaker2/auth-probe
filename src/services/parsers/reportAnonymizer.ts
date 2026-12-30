@@ -361,3 +361,70 @@ export function computeLocalStyleMetrics(text: string): TextStyleMetrics {
         : '문체·어휘 흐름이 전반적으로 일관적임 (기본 구두 확인 권장)',
   };
 }
+
+export interface ResidualPiiFinding {
+  anonId: string;
+  reason: string;
+  matchedSample: string;
+}
+
+/**
+ * Gemini API 전송 직전, 익명화된 모든 보고서 본문에 실명·학번·연락처·이메일이
+ * 한 건이라도 남아있는지 최종 전수 검사합니다.
+ */
+export function scanResidualPiiRisks(
+  reports: Array<{ anonId: string; redactedText: string }>,
+  identities: Record<string, LocalStudentIdentity>
+): ResidualPiiFinding[] {
+  const findings: ResidualPiiFinding[] = [];
+  const allRealNames = Object.values(identities)
+    .map((id) => id.studentName)
+    .filter((name) => /^[가-힣]{2,4}$/.test(name) && !STOP_NAME_TOKENS.has(name));
+  const allStudentNumbers = Object.values(identities)
+    .map((id) => id.studentNumber)
+    .filter((num) => num.length >= 4);
+
+  for (const rep of reports) {
+    const text = rep.redactedText;
+
+    for (const name of allRealNames) {
+      if (text.includes(name)) {
+        findings.push({
+          anonId: rep.anonId,
+          reason: '학생 실명 잔존 가능',
+          matchedSample: `${name[0]}**`,
+        });
+        break;
+      }
+    }
+
+    for (const num of allStudentNumbers) {
+      if (new RegExp(`(?<!\\d)${escapeRegex(num)}(?!\\d)`).test(text)) {
+        findings.push({
+          anonId: rep.anonId,
+          reason: '학번 숫자 잔존 가능',
+          matchedSample: `${num.slice(0, 2)}***`,
+        });
+        break;
+      }
+    }
+
+    if (/\b01[016789][-.\s]?\d{3,4}[-.\s]?\d{4}\b/.test(text)) {
+      findings.push({
+        anonId: rep.anonId,
+        reason: '전화번호 패턴 감지',
+        matchedSample: '010-****-****',
+      });
+    }
+
+    if (/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(text)) {
+      findings.push({
+        anonId: rep.anonId,
+        reason: '이메일 패턴 감지',
+        matchedSample: '***@***',
+      });
+    }
+  }
+
+  return findings;
+}

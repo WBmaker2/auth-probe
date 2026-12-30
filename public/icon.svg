@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="100%" stop-color="#1e1b4b"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Microphone body -->
+  <rect x="206" y="108" width="100" height="172" rx="50" fill="#ffffff"/>
+  <!-- Mic stand arc -->
+  <path d="M150 236v20c0 58.5 47.5 106 106 106s106-47.5 106-106v-20" stroke="#c7d2fe" stroke-width="26" stroke-linecap="round"/>
+  <path d="M256 362v46" stroke="#c7d2fe" stroke-width="26" stroke-linecap="round"/>
+  <path d="M196 408h120" stroke="#ffffff" stroke-width="26" stroke-linecap="round"/>
+  <!-- Shield check badge (Zero-PII) -->
+  <circle cx="384" cy="134" r="56" fill="#10b981"/>
+  <path d="M358 134l18 18 36-38" stroke="#ffffff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
