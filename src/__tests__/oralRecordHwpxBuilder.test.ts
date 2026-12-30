@@ -111,7 +111,7 @@ describe('oralRecordHwpxBuilder (.hwpx ZIP 규격 및 XML 유효성 테스트)',
     });
 
     expect(csv.startsWith('\uFEFF')).toBe(true);
-    expect(csv).toContain('익명코드,학번,성명,내부 유사도(%)');
+    expect(csv).toContain('익명코드,학번,성명,모둠/역할,내부 유사도(%)');
     expect(csv).toContain('학생 03,10203,박준호');
     expect(csv).toContain('이해 확인');
   });

@@ -2,14 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
+  Calculator,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  CircleDot,
   Clock,
+  Download,
   Edit3,
   ExternalLink,
   FileSearch,
+  History,
   Keyboard,
   Loader2,
   MessageSquareText,
@@ -22,12 +26,22 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Square,
+  Trash2,
+  Users,
   Volume2,
   VolumeX,
+  XCircle,
 } from 'lucide-react';
+import { useLocalAudioRecorder } from '../hooks/useLocalAudioRecorder';
 import { useVoiceMemo } from '../hooks/useVoiceMemo';
+import {
+  DEFAULT_OBSERVATION_STAMPS,
+  calculateStudentScore,
+} from '../services/scoring/scoringCalculator';
 import type {
   AssignmentConfig,
+  AudioSummaryResult,
   FinalVerdict,
   GradeLevel,
   LocalStudentIdentity,
@@ -40,22 +54,30 @@ import type {
 } from '../types/authProbe';
 
 interface OralInterviewCardProps {
+  sessionId: string;
   config: AssignmentConfig;
   report: StudentReportDoc;
   identity?: LocalStudentIdentity;
   probeCard?: OralProbeCard;
   gradingRecord?: OralGradingRecord;
+  audioSummary?: AudioSummaryResult;
   relatedAlerts: SimilarityAlert[];
   showRealNames: boolean;
   hasApiKey: boolean;
   regeneratingQuestionKey: string | null;
+  isGeneratingFollowUp: boolean;
+  isSummarizingAudio: boolean;
   onScoreChange: (anonId: string, qId: ProbeQuestionId, grade: GradeLevel) => void;
   onVerdictChange: (anonId: string, verdict: FinalVerdict) => void;
   onNoteChange: (anonId: string, note: string) => void;
+  onRawScoreChange: (anonId: string, rawScore: number) => void;
   onToggleCompleted: (anonId: string) => void;
   onRecordDuration: (anonId: string, sec: number) => void;
-  onEditQuestionText: (anonId: string, qId: ProbeQuestionId, newText: string) => void;
+  onEditQuestionText: (anonId: string, qId: ProbeQuestionId, newText: string, round: number) => void;
   onRegenerateQuestion: (anonId: string, qId: ProbeQuestionId) => void;
+  onStartSecondRound: (anonId: string) => void;
+  onSummarizeAudio: (anonId: string, round: number, blob: Blob, mimeType: string) => void;
+  onAudioCountChanged: () => void;
   onOpenSimilarityAlert: (alert: SimilarityAlert) => void;
   onOpenStudentModal: (payload: StudentDisplayPayload) => void;
   onBroadcastStudentDisplay: (payload: StudentDisplayPayload) => void;
@@ -86,7 +108,7 @@ function playGentleChime() {
     osc.start();
     osc.stop(ctx.currentTime + 0.55);
   } catch {
-    // 오디오 자동재생 제한 시 무시
+    // ignore
   }
 }
 
@@ -131,22 +153,30 @@ const VERDICT_OPTIONS: Array<{ value: FinalVerdict; style: string }> = [
 ];
 
 export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
+  sessionId,
   config,
   report,
   identity,
   probeCard,
   gradingRecord,
+  audioSummary,
   relatedAlerts,
   showRealNames,
   hasApiKey,
   regeneratingQuestionKey,
+  isGeneratingFollowUp,
+  isSummarizingAudio,
   onScoreChange,
   onVerdictChange,
   onNoteChange,
+  onRawScoreChange,
   onToggleCompleted,
   onRecordDuration,
   onEditQuestionText,
   onRegenerateQuestion,
+  onStartSecondRound,
+  onSummarizeAudio,
+  onAudioCountChanged,
   onOpenSimilarityAlert,
   onOpenStudentModal,
   onBroadcastStudentDisplay,
@@ -161,7 +191,21 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
   const [editingQId, setEditingQId] = useState<ProbeQuestionId | null>(null);
   const [editingDraftText, setEditingDraftText] = useState('');
   const [showShortcutHint, setShowShortcutHint] = useState(false);
+  const [audioConsentChecked, setAudioConsentChecked] = useState(false);
   const elapsedRef = useRef(0);
+
+  const activeRound = gradingRecord?.activeRound ?? 1;
+  const round1Attempt = gradingRecord?.attempts?.find((a) => a.round === 1);
+  const activeQuestions =
+    activeRound >= 2 && probeCard?.followUpQuestions?.length
+      ? probeCard.followUpQuestions
+      : probeCard?.questions ?? [];
+
+  const scoreCalc = useMemo(
+    () => calculateStudentScore(config.scoringPolicy, gradingRecord),
+    [config.scoringPolicy, gradingRecord]
+  );
+  const stamps = config.customStamps?.length ? config.customStamps : DEFAULT_OBSERVATION_STAMPS;
 
   // 5초 교사 음성 관찰 메모 (Web Speech API)
   const voiceMemo = useVoiceMemo((spoken) => {
@@ -170,12 +214,21 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
     onNoteChange(report.anonId, merged);
   });
 
-  // 학생이 바뀔 때 타이머 및 편집 상태 초기화
+  // Track 4: 사전 동의 기반 로컬 1분 오디오 녹음 (IndexedDB 전용)
+  const audioRecorder = useLocalAudioRecorder(
+    sessionId,
+    report.anonId,
+    activeRound,
+    onAudioCountChanged
+  );
+
+  // 학생이 바뀔 때 타이머·편집·녹음 동의 상태 초기화
   useEffect(() => {
     setIsRunning(false);
     setSecondsLeft(TOTAL_SECONDS);
     elapsedRef.current = 0;
     setEditingQId(null);
+    setAudioConsentChecked(false);
     voiceMemo.stopListening();
   }, [report.anonId]);
 
@@ -198,7 +251,7 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
 
   // 학생 열람용 페이로드 (교사용 루브릭·유사도 경고·메모는 원천 제외)
   const studentDisplayPayload = useMemo<StudentDisplayPayload | null>(() => {
-    if (!probeCard) return null;
+    if (!probeCard || activeQuestions.length === 0) return null;
     return {
       type: 'SYNC_STUDENT_DISPLAY',
       assignmentTitle: config.assignmentTitle,
@@ -211,7 +264,7 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
       secondsLeft,
       isTimerRunning: isRunning,
       activeQuestionId: 'ALL',
-      questions: probeCard.questions.map((q) => ({
+      questions: activeQuestions.map((q) => ({
         id: q.id,
         categoryLabel: q.categoryLabel,
         timeLimitSec: q.timeLimitSec,
@@ -221,6 +274,7 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
     };
   }, [
     probeCard,
+    activeQuestions,
     config.assignmentTitle,
     config.subject,
     report.anonId,
@@ -230,7 +284,6 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
     isRunning,
   ]);
 
-  // 교사 창 ↔ 학생 보조 모니터 창 실시간 동기화
   useEffect(() => {
     if (studentDisplayPayload) {
       onBroadcastStudentDisplay(studentDisplayPayload);
@@ -258,7 +311,13 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
     elapsedRef.current = 0;
   };
 
-  // 초고속 키보드 단축키 (입력 필드 포커스 시 무시)
+  const handleAppendStamp = (stamp: string) => {
+    const prev = gradingRecord?.teacherNote?.trim() ?? '';
+    if (prev.includes(stamp)) return;
+    onNoteChange(report.anonId, prev ? `${prev} / ${stamp}` : stamp);
+  };
+
+  // 초고속 키보드 단축키
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -316,10 +375,9 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
       aria-label="1분 구두 확인 면담 카드"
       className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white shadow-xs"
     >
-      {/* 상단 고정 헤더: 학생 정보 + 학생 화면 동기화 + 60초 카운트다운 타이머 */}
+      {/* 상단 고정 헤더: 학생 정보 + 환산 점수 + 60초 타이머 */}
       <div className="border-b border-slate-100 p-4 sm:p-5">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          {/* 학생 식별 및 참고 신호 */}
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">
@@ -334,6 +392,22 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
                 <h2 className="text-xl font-extrabold tracking-tight text-slate-900">
                   익명 보호 모드
                 </h2>
+              )}
+              {report.groupName && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800">
+                  <Users className="h-3.5 w-3.5" />
+                  {report.groupName} · {report.memberRole || '공동 참여'}
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-extrabold tabular-nums text-indigo-800">
+                <Calculator className="h-3.5 w-3.5" />
+                {scoreCalc.displayText}
+              </span>
+              {activeRound >= 2 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
+                  <History className="h-3.5 w-3.5" />
+                  2차 보완 재면담
+                </span>
               )}
               {gradingRecord?.completed && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
@@ -355,8 +429,12 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
                   }`}
                 >
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  {topAlert.sourceType === 'archive' ? '아카이브 유사도' : '내부 유사도'}{' '}
-                  {topAlert.similarityPercent}% · 겹침 문장 비교
+                  {topAlert.isParaphraseSuspect
+                    ? `의미 유사도 ${topAlert.semanticPercent ?? topAlert.similarityPercent}% (패러프레이징 참고)`
+                    : topAlert.sourceType === 'archive'
+                      ? `아카이브 유사도 ${topAlert.similarityPercent}%`
+                      : `내부 유사도 ${topAlert.similarityPercent}%`}{' '}
+                  · 대조
                 </button>
               )}
               <span
@@ -371,11 +449,11 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
               </span>
               <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700">
                 <ShieldCheck className="h-3 w-3" />
-                PII {report.redactionCount}건 마스킹됨
+                PII {report.redactionCount}건 마스킹
               </span>
             </div>
 
-            {/* 학생 열람용 질문 화면 & 보조 모니터 연동 버튼 */}
+            {/* 학생 열람용 질문 화면 · 보조 창 · 2차 보완 재면담 · 단축키 */}
             {studentDisplayPayload && (
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 <button
@@ -384,17 +462,31 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 text-[11px] font-bold text-indigo-700 transition hover:bg-indigo-100"
                 >
                   <Monitor className="h-3.5 w-3.5" />
-                  학생 보기 전환 (질문만 표시)
+                  학생 보기 전환
                 </button>
                 <button
                   type="button"
                   onClick={onOpenExternalStudentWindow}
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-50"
-                  title="보조 모니터나 학생용 창을 열어 질문과 타이머만 실시간으로 동기화합니다."
                 >
                   <ExternalLink className="h-3 w-3" />
-                  학생 보조 창 연동
+                  학생 보조 창
                 </button>
+                {activeRound === 1 && (
+                  <button
+                    type="button"
+                    disabled={isGeneratingFollowUp}
+                    onClick={() => onStartSecondRound(report.anonId)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    {isGeneratingFollowUp ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <History className="h-3 w-3" />
+                    )}
+                    + 2차 보완 재면담
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setShowShortcutHint((p) => !p)}
@@ -469,6 +561,23 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
 
       {/* 본문 스크롤 영역 */}
       <div className="custom-scrollbar flex-1 space-y-5 overflow-y-auto p-4 sm:p-5">
+        {/* 1차 면담 이력 타임라인 배너 (2차 보완 재면담 진행 중일 때 표시) */}
+        {round1Attempt && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-950">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-extrabold">
+                <History className="h-4 w-4 text-amber-700" />
+                1차 면담 보존 이력: Q1({round1Attempt.scores.Q1 ?? '-'}) · Q2(
+                {round1Attempt.scores.Q2 ?? '-'}) · Q3({round1Attempt.scores.Q3 ?? '-'}) →{' '}
+                {round1Attempt.finalVerdict ?? '미판정'}
+              </span>
+              <span className="text-[11px] text-amber-800">
+                1차 메모: {round1Attempt.teacherNote || '없음'}
+              </span>
+            </div>
+          </div>
+        )}
+
         {!probeCard ? (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 px-6 py-12 text-center">
             <Sparkles className="mb-3 h-8 w-8 text-indigo-500" />
@@ -559,9 +668,9 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
               </details>
             </div>
 
-            {/* Q1 / Q2 / Q3 구두 확인 질문 카드 (개별 편집 + 개별 재생성 지원) */}
+            {/* Q1 / Q2 / Q3 구두 확인 질문 카드 */}
             <div className="space-y-4">
-              {probeCard.questions.map((q) => {
+              {activeQuestions.map((q) => {
                 const currentScore = gradingRecord?.scores[q.id];
                 const isEditing = editingQId === q.id;
                 const isRegenerating = regeneratingQuestionKey === `${report.anonId}:${q.id}`;
@@ -574,11 +683,10 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
 
                 return (
                   <article
-                    key={q.id}
+                    key={`${activeRound}-${q.id}`}
                     className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs transition hover:border-indigo-200 sm:p-5"
                   >
                     <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                      {/* 질문 본문 영역 */}
                       <div className="min-w-0 flex-1 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
@@ -601,7 +709,8 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
                                     onEditQuestionText(
                                       report.anonId,
                                       q.id,
-                                      editingDraftText.trim()
+                                      editingDraftText.trim(),
+                                      activeRound
                                     );
                                   }
                                   setEditingQId(null);
@@ -624,13 +733,12 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
                                 </>
                               )}
                             </button>
-                            {hasApiKey && (
+                            {hasApiKey && activeRound === 1 && (
                               <button
                                 type="button"
                                 disabled={isRegenerating}
                                 onClick={() => onRegenerateQuestion(report.anonId, q.id)}
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-50"
-                                title="이 질문 1개만 Gemini로 새로 생성합니다."
                               >
                                 {isRegenerating ? (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -694,7 +802,6 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
                         </div>
                       </div>
 
-                      {/* 태블릿 원터치 [상] [중] [하] 채점 버튼 */}
                       <div
                         role="group"
                         aria-label={`${q.id} 응답 수준 채점`}
@@ -722,13 +829,155 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
                 );
               })}
             </div>
+
+            {/* Track 4: 사전 동의 기반 로컬 1분 오디오 녹음 & AI 답변 3줄 요약·키워드 충족 체크 */}
+            <section className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-1">
+                  <p className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+                    <CircleDot className="h-4 w-4 text-rose-600" />
+                    (선택) 동의 기반 로컬 1분 면담 녹음 &amp; AI 답변 키워드 충족 체크
+                  </p>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={audioConsentChecked}
+                      onChange={(e) => setAudioConsentChecked(e.target.checked)}
+                      className="rounded border-slate-400"
+                    />
+                    학생 사전 구두 동의를 확인했으며, 브라우저 로컬(IndexedDB)에만 임시 녹음합니다.
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {audioRecorder.isRecording ? (
+                    <button
+                      type="button"
+                      onClick={audioRecorder.stopRecording}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white animate-pulse"
+                    >
+                      <Square className="h-3.5 w-3.5" />
+                      녹음 중지·저장
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!audioConsentChecked || !audioRecorder.isSupported}
+                      onClick={() => void audioRecorder.startRecording()}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <CircleDot className="h-3.5 w-3.5" />
+                      로컬 녹음 시작
+                    </button>
+                  )}
+
+                  {audioRecorder.storedRecord && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={audioRecorder.downloadRecording}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        다운로드
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasApiKey || isSummarizingAudio}
+                        onClick={() => {
+                          if (!audioRecorder.storedRecord) return;
+                          onSummarizeAudio(
+                            report.anonId,
+                            activeRound,
+                            audioRecorder.storedRecord.blob,
+                            audioRecorder.storedRecord.mimeType
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-700 disabled:opacity-40"
+                      >
+                        {isSummarizingAudio ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3.5 w-3.5" />
+                        )}
+                        AI 3줄 요약·키워드 체크
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void audioRecorder.deleteRecording()}
+                        aria-label="이 녹음 영구 삭제"
+                        className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white p-1.5 text-slate-500 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {audioRecorder.errorMessage && (
+                <p className="mt-2 text-[11px] font-semibold text-rose-600">
+                  {audioRecorder.errorMessage}
+                </p>
+              )}
+
+              {audioRecorder.audioUrl && (
+                <div className="mt-3">
+                  <audio controls src={audioRecorder.audioUrl} className="h-9 w-full" />
+                </div>
+              )}
+
+              {audioSummary && (
+                <div className="mt-3 space-y-2.5 rounded-xl border border-indigo-200 bg-white p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-extrabold text-indigo-800">
+                      AI 구두 답변 3줄 요약 &amp; 기대 키워드 충족 체크리스트
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onNoteChange(report.anonId, audioSummary.suggestedGradeNote)}
+                      className="rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      관찰 소견란에 자동 반영
+                    </button>
+                  </div>
+                  <ul className="space-y-1 text-slate-700">
+                    {audioSummary.threeLineSummary.map((line, i) => (
+                      <li key={i}>• {line}</li>
+                    ))}
+                  </ul>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {audioSummary.keywordChecks.map((item, i) => (
+                      <div
+                        key={i}
+                        className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 ${
+                          item.met
+                            ? 'border-emerald-200 bg-emerald-50/50 text-emerald-900'
+                            : 'border-rose-200 bg-rose-50/50 text-rose-900'
+                        }`}
+                      >
+                        {item.met ? (
+                          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        ) : (
+                          <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                        )}
+                        <div>
+                          <p className="font-bold">{item.keyword}</p>
+                          <p className="text-[11px] opacity-80">{item.evidence}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
           </>
         )}
       </div>
 
-      {/* 하단 고정 바: 최종 판정 + 음성/텍스트 1줄 메모 + 이전/다음 학생 */}
+      {/* 하단 고정 바: 배점(비율 모드 시 원점수 입력) + 최종 판정 + 원클릭 관찰 스탬프 + 음성/텍스트 메모 */}
       <div className="border-t border-slate-200 bg-slate-50/90 p-4">
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-xs font-bold text-slate-700">최종 판정:</span>
@@ -740,18 +989,36 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
                     type="button"
                     data-active={active}
                     onClick={() => onVerdictChange(report.anonId, opt.value)}
-                    className={`min-h-[36px] rounded-xl border border-slate-300 bg-white px-3 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-100 ${opt.style}`}
+                    className={`min-h-[34px] rounded-xl border border-slate-300 bg-white px-3 py-1 text-xs font-bold text-slate-700 transition hover:bg-slate-100 ${opt.style}`}
                   >
                     {opt.value}
                   </button>
                 );
               })}
+
+              {config.scoringPolicy?.mode === 'multiplier' && (
+                <label className="ml-2 inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-2.5 py-1 text-xs font-bold text-indigo-800">
+                  <span>보고서 원점수:</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={config.scoringPolicy.baseReportMaxScore}
+                    step={0.5}
+                    value={gradingRecord?.rawReportScore ?? config.scoringPolicy.baseReportMaxScore}
+                    onChange={(e) => onRawScoreChange(report.anonId, Number(e.target.value) || 0)}
+                    className="w-14 rounded border border-indigo-200 px-1.5 py-0.5 text-center tabular-nums"
+                  />
+                  <span className="text-[11px] font-medium text-slate-500">
+                    → {scoreCalc.displayText}
+                  </span>
+                </label>
+              )}
             </div>
 
             <button
               type="button"
               onClick={() => onToggleCompleted(report.anonId)}
-              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-bold transition ${
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-bold transition ${
                 gradingRecord?.completed
                   ? 'border-emerald-600 bg-emerald-600 text-white'
                   : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
@@ -760,6 +1027,21 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
               <CheckCircle2 className="h-3.5 w-3.5" />
               {gradingRecord?.completed ? '면담 완료됨' : '면담 완료 체크'}
             </button>
+          </div>
+
+          {/* Track 3: 원클릭 관찰 스탬프 칩 */}
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-1 text-[11px] font-bold text-slate-500">빠른 스탬프:</span>
+            {stamps.map((stamp) => (
+              <button
+                key={stamp}
+                type="button"
+                onClick={() => handleAppendStamp(stamp)}
+                className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-slate-600 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-800"
+              >
+                + {stamp}
+              </button>
+            ))}
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -774,7 +1056,7 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
                       : gradingRecord?.teacherNote ?? ''
                   }
                   onChange={(e) => onNoteChange(report.anonId, e.target.value)}
-                  placeholder="교사 1줄 관찰 소견 입력 또는 우측 마이크 버튼으로 5초 음성 메모"
+                  placeholder="교사 1줄 관찰 소견 입력, 스탬프 클릭 또는 우측 마이크 음성 메모"
                   aria-label="교사 1줄 관찰 소견"
                   className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
                 />
@@ -785,11 +1067,6 @@ export const OralInterviewCard: React.FC<OralInterviewCardProps> = ({
                 onClick={voiceMemo.toggleListening}
                 disabled={!voiceMemo.isSupported}
                 aria-label={voiceMemo.isListening ? '음성 메모 중지' : '음성 관찰 메모 시작'}
-                title={
-                  voiceMemo.isSupported
-                    ? '마이크로 5초간 말하면 교사 관찰 소견이 자동 입력됩니다.'
-                    : '현재 브라우저는 음성 인식을 지원하지 않습니다.'
-                }
                 className={`inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                   voiceMemo.isListening
                     ? 'animate-pulse border-rose-600 bg-rose-600 text-white'

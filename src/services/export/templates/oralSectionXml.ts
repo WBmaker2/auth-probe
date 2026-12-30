@@ -7,6 +7,7 @@ import type {
   StudentReportDoc,
 } from '../../../types/authProbe';
 import { getStudentSimilaritySummary } from '../../analyzer/internalSimilarity';
+import { calculateStudentScore } from '../../scoring/scoringCalculator';
 import { escapeXml } from './contentHpf';
 
 export interface OralRecordBuildInput {
@@ -192,11 +193,26 @@ export function buildOralSectionXml(input: OralRecordBuildInput): string {
     const q2 = rec?.scores.Q2 ?? '-';
     const q3 = rec?.scores.Q3 ?? '-';
     const verdict = rec?.completed ? rec.finalVerdict ?? '판정 완료' : '면담 미실시';
-    const scoreSummary = `Q1:${q1} / Q2:${q2} / Q3:${q3}\n최종: ${verdict}`;
+    const scoreCalc = calculateStudentScore(config.scoringPolicy, rec);
+    const roundTag = (rec?.activeRound ?? 1) >= 2 ? ' [2차 보완]' : '';
+    const scoreSummary = `Q1:${q1} / Q2:${q2} / Q3:${q3}\n최종: ${verdict}${roundTag}${
+      scoreCalc.scored ? `\n환산: ${scoreCalc.displayText}` : ''
+    }`;
+
+    const roleSuffix = report.memberRole ? `\n[역할: ${report.memberRole}]` : '';
+    const firstAttempt = rec?.attempts?.find((a) => a.round === 1);
+    const noteWithHistory = [
+      rec?.teacherNote?.trim() || '-',
+      firstAttempt
+        ? `(1차 이력: ${firstAttempt.finalVerdict ?? '-'} / ${firstAttempt.teacherNote || '메모 없음'})`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
 
     recordRows.push([
       {
-        text: getDisplayStudent(report.anonId),
+        text: `${getDisplayStudent(report.anonId)}${roleSuffix}`,
         width: 7800,
         borderFillIDRef: 2,
         paraPrIDRef: 3,
@@ -224,7 +240,7 @@ export function buildOralSectionXml(input: OralRecordBuildInput): string {
         charPrIDRef: verdict === '재확인 필요' ? 5 : 0,
       },
       {
-        text: rec?.teacherNote?.trim() || '-',
+        text: noteWithHistory,
         width: 9800,
         borderFillIDRef: 2,
         paraPrIDRef: 3,

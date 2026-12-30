@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   BarChart3,
   CheckCircle2,
+  Contrast,
   Download,
   Eye,
   EyeOff,
@@ -9,16 +10,21 @@ import {
   FileSpreadsheet,
   FileText,
   Mic,
+  Moon,
   Printer,
   Settings2,
   Smartphone,
+  Sun,
+  Trash2,
   WifiOff,
 } from 'lucide-react';
 import { ClassInsightsModal } from './components/ClassInsightsModal';
+import { GroupReportModal } from './components/GroupReportModal';
 import { OralInterviewCard } from './components/OralInterviewCard';
 import { PiiPreviewModal } from './components/PiiPreviewModal';
 import { PrintRecordSheet } from './components/PrintRecordSheet';
 import { ReportUploadPanel } from './components/ReportUploadPanel';
+import { RosterMatcherModal } from './components/RosterMatcherModal';
 import { SimilarityDiffModal } from './components/SimilarityDiffModal';
 import {
   StudentExternalDisplayPage,
@@ -28,6 +34,7 @@ import { StudentQueueSidebar } from './components/StudentQueueSidebar';
 import { useOralProbeSession } from './hooks/useOralProbeSession';
 import { usePwaStatus } from './hooks/usePwaStatus';
 import { useStudentDisplayBroadcaster } from './hooks/useStudentDisplaySync';
+import { useUiTheme } from './hooks/useUiTheme';
 import { getStudentSimilaritySummary } from './services/analyzer/internalSimilarity';
 import { downloadIndividualNoticesZip } from './services/export/individualNoticeHwpxBuilder';
 import { downloadOralGradingCsv } from './services/export/oralCsvExporter';
@@ -42,11 +49,9 @@ function isStudentDisplayRoute(): boolean {
 }
 
 export function App() {
-  // 보조 모니터/학생 창 전용 라우트 (?view=student-display)
   if (isStudentDisplayRoute()) {
     return <StudentExternalDisplayPage />;
   }
-
   return <TeacherWorkspaceApp />;
 }
 
@@ -54,6 +59,7 @@ function TeacherWorkspaceApp() {
   const session = useOralProbeSession();
   const displaySync = useStudentDisplayBroadcaster();
   const pwa = usePwaStatus();
+  const { theme, cycleTheme } = useUiTheme();
 
   const [activeView, setActiveView] = useState<ActiveView>('setup');
   const [activeDiffAlert, setActiveDiffAlert] = useState<SimilarityAlert | null>(null);
@@ -62,6 +68,8 @@ function TeacherWorkspaceApp() {
   );
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [piiPreviewOpen, setPiiPreviewOpen] = useState(false);
+  const [rosterOpen, setRosterOpen] = useState(false);
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
   const [exportToast, setExportToast] = useState<string>('');
   const [isExportingHwpx, setIsExportingHwpx] = useState(false);
 
@@ -144,6 +152,16 @@ function TeacherWorkspaceApp() {
     showToast('샘플 10건(내부 복붙 1쌍 + 문체 급변 2건 포함)이 준비되었습니다.');
   };
 
+  const themeLabel =
+    theme === 'light' ? '라이트' : theme === 'high-contrast' ? '고대비' : '다크';
+
+  const selectedRound = selectedReport
+    ? session.gradingRecords[selectedReport.anonId]?.activeRound ?? 1
+    : 1;
+  const selectedAudioSummary = selectedReport
+    ? session.audioSummaries[`${selectedReport.anonId}::r${selectedRound}`]
+    : undefined;
+
   return (
     <div className="min-h-dvh bg-slate-50 text-slate-900">
       {/* 상단 네비게이션 바 */}
@@ -160,7 +178,7 @@ function TeacherWorkspaceApp() {
                   AuthProbe
                 </h1>
                 <span className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
-                  v2.0 Zero-PII
+                  v3.0 Zero-PII
                 </span>
               </div>
               <p className="text-[11px] text-slate-500">
@@ -208,12 +226,12 @@ function TeacherWorkspaceApp() {
             </button>
           </nav>
 
-          {/* 우측 컨트롤: 오프라인/PWA 설치 + 인사이트/세특 + 실명 표시 토글 + 출력 버튼 */}
+          {/* 우측 컨트롤: 오프라인 · 테마 · 로컬 오디오 파기 · 인사이트 · 실명 토글 · 출력 */}
           <div className="flex flex-wrap items-center gap-1.5">
             {!pwa.isOnline && (
               <span className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800">
                 <WifiOff className="h-3.5 w-3.5" />
-                오프라인 면담 모드
+                오프라인
               </span>
             )}
 
@@ -231,6 +249,38 @@ function TeacherWorkspaceApp() {
               </button>
             )}
 
+            <button
+              type="button"
+              onClick={cycleTheme}
+              aria-label={`화면 테마 전환 (현재: ${themeLabel})`}
+              title="라이트 → 고대비(햇빛 교실) → 다크 모드 전환"
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              {theme === 'light' ? (
+                <Sun className="h-3.5 w-3.5 text-amber-500" />
+              ) : theme === 'high-contrast' ? (
+                <Contrast className="h-3.5 w-3.5 text-indigo-600" />
+              ) : (
+                <Moon className="h-3.5 w-3.5 text-indigo-400" />
+              )}
+              <span className="hidden sm:inline">{themeLabel}</span>
+            </button>
+
+            {session.localAudioCount > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const msg = await session.purgeAllLocalAudio();
+                  showToast(msg);
+                }}
+                className="inline-flex items-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                title="평가 완료 후 브라우저 로컬 IndexedDB의 모든 면담 녹음 파일을 영구 삭제합니다."
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                녹음 영구파기 ({session.localAudioCount})
+              </button>
+            )}
+
             {session.reports.length > 0 && (
               <button
                 type="button"
@@ -238,7 +288,7 @@ function TeacherWorkspaceApp() {
                 className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100"
               >
                 <BarChart3 className="h-3.5 w-3.5" />
-                학급 인사이트·세특
+                인사이트·세특
               </button>
             )}
 
@@ -254,12 +304,12 @@ function TeacherWorkspaceApp() {
               {session.showRealNames ? (
                 <>
                   <Eye className="h-3.5 w-3.5 text-slate-500" />
-                  로컬 실명 표시
+                  로컬 실명
                 </>
               ) : (
                 <>
                   <EyeOff className="h-3.5 w-3.5 text-emerald-700" />
-                  화면 익명 보호
+                  화면 익명
                 </>
               )}
             </button>
@@ -283,7 +333,7 @@ function TeacherWorkspaceApp() {
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
                 >
                   <FileArchive className="h-3.5 w-3.5 text-indigo-600" />
-                  <span className="hidden xl:inline">개별확인서 ZIP</span>
+                  <span className="hidden xl:inline">개별 ZIP</span>
                 </button>
                 <button
                   type="button"
@@ -300,7 +350,6 @@ function TeacherWorkspaceApp() {
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
                 >
                   <Printer className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">인쇄</span>
                 </button>
               </>
             )}
@@ -387,6 +436,14 @@ function TeacherWorkspaceApp() {
             onGoToInterview={() => setActiveView('interview')}
             onOpenSimilarityAlert={(alert) => setActiveDiffAlert(alert)}
             onOpenPiiPreview={() => setPiiPreviewOpen(true)}
+            onOpenRosterModal={() => setRosterOpen(true)}
+            onOpenGroupModal={() => setGroupModalOpen(true)}
+            onRunSemanticSimilarity={async () => {
+              const msg = await session.runSemanticSimilarity();
+              showToast(msg);
+            }}
+            isRunningSemanticSim={session.isRunningSemanticSim}
+            rosterCount={session.rosterEntries.length}
           />
         ) : (
           <div className="mx-auto max-w-[1440px] px-4 py-4 sm:px-6">
@@ -438,11 +495,13 @@ function TeacherWorkspaceApp() {
                 <div className="lg:col-span-8 xl:col-span-9 lg:h-full lg:overflow-hidden">
                   {selectedReport && (
                     <OralInterviewCard
+                      sessionId={session.activeSessionId}
                       config={session.config}
                       report={selectedReport}
                       identity={session.identities[selectedReport.anonId]}
                       probeCard={session.probeCards[selectedReport.anonId]}
                       gradingRecord={session.gradingRecords[selectedReport.anonId]}
+                      audioSummary={selectedAudioSummary}
                       relatedAlerts={
                         getStudentSimilaritySummary(
                           selectedReport.anonId,
@@ -452,19 +511,36 @@ function TeacherWorkspaceApp() {
                       showRealNames={session.showRealNames}
                       hasApiKey={Boolean(session.apiKey.trim())}
                       regeneratingQuestionKey={session.regeneratingQuestionKey}
+                      isGeneratingFollowUp={session.isGeneratingFollowUp}
+                      isSummarizingAudio={session.isSummarizingAudio}
                       onScoreChange={session.updateQuestionScore}
                       onVerdictChange={session.updateFinalVerdict}
                       onNoteChange={session.updateTeacherNote}
+                      onRawScoreChange={session.updateRawReportScore}
                       onToggleCompleted={session.toggleCompleted}
                       onRecordDuration={session.recordInterviewDuration}
-                      onEditQuestionText={(anonId, qId, text) => {
-                        session.editQuestionText(anonId, qId, text);
+                      onEditQuestionText={(anonId, qId, text, round) => {
+                        session.editQuestionText(anonId, qId, text, round);
                         showToast(`${anonId} ${qId} 질문 수정이 저장되었습니다.`);
                       }}
                       onRegenerateQuestion={async (anonId, qId) => {
                         const msg = await session.regenerateOneQuestion(anonId, qId);
                         showToast(msg);
                       }}
+                      onStartSecondRound={async (anonId) => {
+                        const msg = await session.startSecondRoundFollowUp(anonId);
+                        showToast(msg);
+                      }}
+                      onSummarizeAudio={async (anonId, round, blob, mimeType) => {
+                        const msg = await session.summarizeRecordedAudio(
+                          anonId,
+                          round,
+                          blob,
+                          mimeType
+                        );
+                        showToast(msg);
+                      }}
+                      onAudioCountChanged={() => void session.refreshLocalAudioCount()}
                       onOpenSimilarityAlert={(alert) => setActiveDiffAlert(alert)}
                       onOpenStudentModal={(payload) => setStudentModalPayload(payload)}
                       onBroadcastStudentDisplay={displaySync.broadcast}
@@ -484,7 +560,7 @@ function TeacherWorkspaceApp() {
         )}
       </main>
 
-      {/* 내부/아카이브 복붙 병렬 대조 네이티브 모달 */}
+      {/* 내부/아카이브/의미 복붙 병렬 대조 모달 */}
       <SimilarityDiffModal
         alert={activeDiffAlert}
         identities={session.identities}
@@ -544,6 +620,36 @@ function TeacherWorkspaceApp() {
           showToast(`추가 비식별어(${terms.length}개)가 전체 보고서에 재적용되었습니다.`);
         }}
         onProceedToGemini={() => void session.startGeminiAnalysis(false)}
+      />
+
+      {/* Track 1: NEIS 명렬표 매칭 & 미제출자 자동 추출 모달 */}
+      <RosterMatcherModal
+        open={rosterOpen}
+        rosterEntries={session.rosterEntries}
+        identities={session.identities}
+        onClose={() => setRosterOpen(false)}
+        onSaveRoster={(entries) => {
+          session.setRosterEntries(entries);
+          showToast(`NEIS 명렬표 ${entries.length}명이 저장 및 자동 매칭되었습니다.`);
+        }}
+        onLinkIdentity={(anonId, num, name) => {
+          session.linkStudentIdentity(anonId, num, name);
+          showToast(`${anonId}에 ${num} ${name} 학생을 연결했습니다.`);
+        }}
+      />
+
+      {/* Track 1: 모둠 보고서 역할별 분할 모달 */}
+      <GroupReportModal
+        open={groupModalOpen}
+        reports={session.sortedReports}
+        identities={session.identities}
+        isExpanding={session.isExpandingGroup}
+        onClose={() => setGroupModalOpen(false)}
+        onExpandGroup={async (baseAnonId, groupName, members) => {
+          const msg = await session.expandGroupReport(baseAnonId, groupName, members);
+          showToast(msg);
+          setActiveView('interview');
+        }}
       />
 
       {/* A4 인쇄 전용 기록지 */}

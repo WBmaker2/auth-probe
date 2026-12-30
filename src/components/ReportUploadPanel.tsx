@@ -2,7 +2,9 @@ import React, { useId, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BrainCircuit,
   CheckCircle2,
+  ClipboardList,
   Eye,
   EyeOff,
   FileText,
@@ -16,6 +18,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Users,
   Wand2,
 } from 'lucide-react';
 import { SUBJECT_PRESET_LIST } from '../data/subjectPresets';
@@ -27,6 +30,7 @@ import type {
   SimilarityAlert,
   StudentReportDoc,
 } from '../types/authProbe';
+import { ScoringRubricPanel } from './ScoringRubricPanel';
 import { SessionManagerBar } from './SessionManagerBar';
 
 interface ReportUploadPanelProps {
@@ -78,6 +82,11 @@ interface ReportUploadPanelProps {
   onGoToInterview: () => void;
   onOpenSimilarityAlert: (alert: SimilarityAlert) => void;
   onOpenPiiPreview: () => void;
+  onOpenRosterModal: () => void;
+  onOpenGroupModal: () => void;
+  onRunSemanticSimilarity: () => void;
+  isRunningSemanticSim: boolean;
+  rosterCount: number;
 }
 
 export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
@@ -121,6 +130,11 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
   onGoToInterview,
   onOpenSimilarityAlert,
   onOpenPiiPreview,
+  onOpenRosterModal,
+  onOpenGroupModal,
+  onRunSemanticSimilarity,
+  isRunningSemanticSim,
+  rosterCount,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -423,27 +437,67 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
         </section>
       </div>
 
+      {/* 수행평가 배점 환산 방식 (독립 배점 / 원점수 × 이해도 비율) */}
+      <ScoringRubricPanel
+        policy={config.scoringPolicy}
+        onChange={(nextPolicy) => onConfigChange({ ...config, scoringPolicy: nextPolicy })}
+      />
+
       {/* 다건 보고서 업로드 영역 */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              3. 학생 탐구보고서 다건 업로드 (20~150건 지원)
+              3. 학생 탐구보고서 다건 업로드 (20~150건 · 모둠 보고서 지원)
             </h3>
             <p className="text-xs text-slate-500">
               PDF · HWPX · DOCX · TXT 파일을 끌어다 놓으면 브라우저에서 즉시 텍스트 추출, 실명 마스킹, Web Worker 3-gram 유사도를 계산합니다.
             </p>
           </div>
-          {reports.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={onClearSession}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+              onClick={onOpenRosterModal}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100"
             >
-              <Trash2 className="h-3.5 w-3.5" />
-              현재 세션 비우기
+              <ClipboardList className="h-3.5 w-3.5" />
+              NEIS 명렬표 매칭{rosterCount > 0 ? ` (${rosterCount}명)` : ''}
             </button>
-          )}
+            {reports.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={onOpenGroupModal}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 transition hover:bg-sky-100"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  모둠 보고서 분할
+                </button>
+                <button
+                  type="button"
+                  disabled={isRunningSemanticSim || !apiKey.trim()}
+                  onClick={onRunSemanticSimilarity}
+                  title="어휘를 바꾼 패러프레이징 돌려쓰기까지 gemini-embedding-001로 정밀 점검합니다."
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-bold text-violet-800 transition hover:bg-violet-100 disabled:opacity-40"
+                >
+                  {isRunningSemanticSim ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <BrainCircuit className="h-3.5 w-3.5" />
+                  )}
+                  임베딩 의미 유사도
+                </button>
+                <button
+                  type="button"
+                  onClick={onClearSession}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  세션 비우기
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         <div

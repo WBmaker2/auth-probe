@@ -65,15 +65,20 @@ function normalizeLoadedSession(raw: Partial<SessionCheckpoint> & { id: string }
       evaluationDate: raw.config?.evaluationDate ?? new Date().toISOString().slice(0, 10),
       presetId: raw.config?.presetId ?? 'general-inquiry',
       customRedactTerms: raw.config?.customRedactTerms ?? [],
+      scoringPolicy: raw.config?.scoringPolicy,
+      customStamps: raw.config?.customStamps,
     },
     identities: raw.identities ?? {},
     reports: raw.reports ?? [],
     similarityAlerts: raw.similarityAlerts ?? [],
     archiveEntries: raw.archiveEntries ?? [],
+    rosterEntries: raw.rosterEntries ?? [],
+    embeddingCache: raw.embeddingCache ?? {},
     stage1Signals: raw.stage1Signals ?? {},
     probeCards: raw.probeCards ?? {},
     gradingRecords: raw.gradingRecords ?? {},
     feedbackDrafts: raw.feedbackDrafts ?? {},
+    audioSummaries: raw.audioSummaries ?? {},
   };
 }
 

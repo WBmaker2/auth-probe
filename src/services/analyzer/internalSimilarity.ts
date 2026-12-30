@@ -286,9 +286,13 @@ export function analyzeInternalSimilarity(
   const prepared = reports.map((r) => preprocessText(r.anonId, r.redactedText));
   const alerts: SimilarityAlert[] = [];
 
-  // 1) 현재 학급 내 보고서 간 교차 비교
+  // 1) 현재 학급 내 보고서 간 교차 비교 (동일 모둠원끼리는 제외)
   for (let i = 0; i < prepared.length; i += 1) {
     for (let j = i + 1; j < prepared.length; j += 1) {
+      const parentA = reports[i].groupParentId;
+      const parentB = reports[j].groupParentId;
+      if (parentA && parentB && parentA === parentB) continue;
+
       const alert = compareTwoPrepared(
         prepared[i],
         prepared[j],

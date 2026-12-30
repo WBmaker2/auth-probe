@@ -25,6 +25,79 @@
   }
 }
 
+/* 교실 햇빛 아래 태블릿 고대비 테마 */
+html[data-theme="high-contrast"] {
+  filter: contrast(1.16) saturate(1.08);
+}
+
+html[data-theme="high-contrast"] body {
+  background-color: #ffffff;
+  color: #020617;
+}
+
+/* 교실 프로젝터/야간 눈부심 저감 다크 테마 */
+html[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+html[data-theme="dark"] body {
+  background-color: #0b1120;
+  color: #e2e8f0;
+}
+
+html[data-theme="dark"] .bg-white,
+html[data-theme="dark"] .bg-white\/95 {
+  background-color: #111827 !important;
+  color: #e2e8f0;
+}
+
+html[data-theme="dark"] .bg-slate-50,
+html[data-theme="dark"] .bg-slate-50\/90,
+html[data-theme="dark"] .bg-slate-50\/80,
+html[data-theme="dark"] .bg-slate-50\/70,
+html[data-theme="dark"] .bg-slate-50\/60,
+html[data-theme="dark"] .bg-slate-50\/50 {
+  background-color: #0f172a !important;
+}
+
+html[data-theme="dark"] .bg-slate-100 {
+  background-color: #1e293b !important;
+}
+
+html[data-theme="dark"] .border-slate-200,
+html[data-theme="dark"] .border-slate-200\/90,
+html[data-theme="dark"] .border-slate-100,
+html[data-theme="dark"] .border-slate-300 {
+  border-color: #334155 !important;
+}
+
+html[data-theme="dark"] .text-slate-900,
+html[data-theme="dark"] .text-slate-800 {
+  color: #f1f5f9 !important;
+}
+
+html[data-theme="dark"] .text-slate-700,
+html[data-theme="dark"] .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+html[data-theme="dark"] .text-slate-500 {
+  color: #94a3b8 !important;
+}
+
+html[data-theme="dark"] .from-indigo-50 {
+  --tw-gradient-from: #1e1b4b !important;
+}
+
+html[data-theme="dark"] .via-white {
+  --tw-gradient-via: #111827 !important;
+}
+
+html[data-theme="dark"] .to-emerald-50\/70,
+html[data-theme="dark"] .to-sky-50 {
+  --tw-gradient-to: #064e3b !important;
+}
+
 /* Tabular figures for timers, scores, percentages */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
@@ -51,6 +124,12 @@
   @page {
     size: A4 portrait;
     margin: 15mm 15mm 12mm 15mm;
+  }
+
+  html[data-theme="dark"],
+  html[data-theme="high-contrast"] {
+    filter: none !important;
+    color-scheme: light !important;
   }
 
   body {

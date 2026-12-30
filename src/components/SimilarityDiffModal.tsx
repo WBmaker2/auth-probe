@@ -96,8 +96,20 @@ export const SimilarityDiffModal: React.FC<SimilarityDiffModalProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2.5 py-0.5 text-xs font-bold tabular-nums text-white">
                   <AlertTriangle className="h-3.5 w-3.5" />
-                  3-gram 유사도 {alert.similarityPercent}%
+                  {alert.sourceType === 'semantic'
+                    ? `의미 유사도 ${alert.semanticPercent ?? alert.similarityPercent}%`
+                    : `3-gram 어휘 유사도 ${alert.similarityPercent}%`}
                 </span>
+                {alert.semanticPercent !== undefined && alert.sourceType !== 'semantic' && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-0.5 text-xs font-bold tabular-nums text-white">
+                    의미 유사도 {alert.semanticPercent}%
+                  </span>
+                )}
+                {alert.isParaphraseSuspect && (
+                  <span className="rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-bold text-violet-800">
+                    문장 재구성(패러프레이징) 참고 신호
+                  </span>
+                )}
                 <span className="text-xs font-medium tabular-nums text-slate-600">
                   Cosine {(alert.cosineScore * 100).toFixed(1)}% · 문장 커버리지{' '}
                   {(alert.matchedCoverage * 100).toFixed(1)}%
