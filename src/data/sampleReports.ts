@@ -23,6 +23,8 @@ export const SAMPLE_ASSIGNMENT_CONFIG: AssignmentConfig = {
   assignmentTitle: '생활 속 탄소중립과 친환경 소재 탐구보고서',
   teacherName: '김민수',
   evaluationDate: new Date().toISOString().slice(0, 10),
+  presetId: 'science-lab',
+  customRedactTerms: [],
 };
 
 // 내부 복붙 1쌍(학생 03 ↔ 학생 07)이 공유하는 2개 문단

@@ -1,6 +1,8 @@
 import { GoogleGenAI } from '@google/genai';
+import { getSubjectPreset } from '../../data/subjectPresets';
 import {
   OralProbeCardPayloadSchema,
+  OralProbeQuestionSchema,
   Stage1BatchResponseSchema,
   oralProbeCardJsonSchema,
   parseJsonSafely,
@@ -9,6 +11,8 @@ import {
 import type {
   AssignmentConfig,
   OralProbeCard,
+  OralProbeQuestion,
+  ProbeQuestionId,
   Stage1Signal,
   StudentReportDoc,
 } from '../../types/authProbe';
@@ -54,7 +58,7 @@ function truncateForTokenBudget(text: string, maxChars: number): string {
 }
 
 /**
- * Stage 1: 3~5건 익명 보고서 배치에서 핵심 주장·인용 근거·학년 초과 전문어·논리 비약을
+ * Stage 1: 3~5건 익명 보고서 배치에서 교과 프리셋 초점에 맞춘 핵심 논리·전문어·출처를
  * thinking_level: "minimal" + Structured Outputs로 고속 추출합니다.
  */
 export async function runStage1BatchAnalysis(
@@ -63,6 +67,7 @@ export async function runStage1BatchAnalysis(
   batchReports: StudentReportDoc[]
 ): Promise<Stage1Signal[]> {
   const ai = createClient(apiKey);
+  const preset = getSubjectPreset(config.presetId);
 
   const anonymizedBundle = batchReports
     .map(
@@ -73,13 +78,15 @@ export async function runStage1BatchAnalysis(
 
   const prompt = `당신은 대한민국 중·고등학교 수행평가 및 탐구보고서 공정 평가 지원 전문가입니다.
 교과/학년: ${config.subject} (${config.grade})
+수행평가 유형 프리셋: ${preset.label} (${preset.shortDesc})
 과제 주제: ${config.assignmentTitle}
+추출 중점: ${preset.stage1Focus}
 
 아래 ${batchReports.length}건의 익명 학생 보고서 본문을 읽고, 각 보고서별로 교사가 1분 구두 확인 면담을 준비하는 데 필요한 핵심 신호를 JSON으로 추출하세요.
 
 [필수 원칙]
 1. "AI 작성 확률 OO%" 같은 불확실한 낙인 표현이나 단정적 추궁 문구를 절대 사용하지 마세요.
-2. 학생의 실제 이해도를 확인할 수 있도록 보고서 본문에 실제로 등장한 핵심 주장, 구체적 수치/사례/출처, ${config.grade} 수준을 초과하거나 뜻풀이를 확인할 만한 전문 용어, 근거-결론 간 보충 설명이 필요한 논리 비약 지점을 정확히 추출하세요.
+2. 보고서 본문에 실제로 등장한 핵심 주장, 구체적 수치/사례/출처, ${config.grade} 수준을 초과하거나 뜻풀이를 확인할 만한 전문 용어, 근거-결론 간 보충 설명이 필요한 논리 비약 지점을 정확히 추출하세요.
 3. anonId는 입력된 익명 코드(예: "학생 01")를 한 글자도 바꾸지 말고 그대로 반환하세요.
 4. 모든 내용은 한국어로 간결하고 객관적으로 작성하세요.
 
@@ -117,9 +124,8 @@ ${anonymizedBundle}`;
 }
 
 /**
- * Stage 2: 보고서 본문 + Stage 1 추출 신호 + 로컬 유사도 참고 정보를 바탕으로
- * 학생별 1분 구두 확인 맞춤 질문 3종(Q1 용어·개념, Q2 자료·근거, Q3 탐구 과정·확장)과
- * 상/중/하 채점 기준을 thinking_level: "medium"으로 생성합니다.
+ * Stage 2: 보고서 본문 + Stage 1 신호 + 교과 프리셋 + 로컬 유사도 참고 정보를 바탕으로
+ * 학생별 1분 구두 확인 맞춤 질문 3종(Q1/Q2/Q3)과 상/중/하 채점 기준을 생성합니다.
  */
 export async function runStage2ProbeCardGeneration(
   apiKey: string,
@@ -129,6 +135,7 @@ export async function runStage2ProbeCardGeneration(
   similarityHint?: string
 ): Promise<OralProbeCard> {
   const ai = createClient(apiKey);
+  const preset = getSubjectPreset(config.presetId);
 
   const stage1Context = stage1Signal
     ? `\n[Stage 1 사전 추출 신호]\n- 핵심 주장: ${stage1Signal.coreClaims.join(' / ')}\n- 인용·수치·근거: ${stage1Signal.citedEvidence.join(' / ') || '특이 수치 없음'}\n- 확인 대상 전문 용어: ${stage1Signal.advancedTerms.join(', ') || '없음'}\n- 보충 확인 지점: ${stage1Signal.logicGaps.join(' / ') || '없음'}`
@@ -136,14 +143,14 @@ export async function runStage2ProbeCardGeneration(
 
   const simContext = similarityHint ? `\n[로컬 유사도 참고]\n${similarityHint}` : '';
 
-  const prompt = `교과/학년: ${config.subject} (${config.grade}) / 과제 주제: ${config.assignmentTitle}
+  const prompt = `교과/학년: ${config.subject} (${config.grade}) / 유형: ${preset.label} / 과제 주제: ${config.assignmentTitle}
 아래 익명 학생(${report.anonId})의 탐구보고서 본문에서 교사가 1분 구두 면담으로 실제 이해도와 본인 작성 여부를 공정하게 확인할 수 있는 맞춤 질문 3개를 JSON으로 생성해줘.
 
 [엄격한 교육적 질문 설계 원칙]
 - 주의: "AI가 썼는지 추궁하는 유도심문"이나 낙인성 표현을 절대 금지하고, 교육적으로 보고서 내용의 진짜 이해도를 확인하는 중립적이고 따뜻한 구두 확인 질문으로 작성할 것.
-- Q1 (id: "Q1", category: "concept", categoryLabel: "용어·개념 이해", timeLimitSec: 20): 보고서 본문에 실제 등장한 핵심 용어나 개념을 직접 인용하며 학생 자기 말로 쉽게 설명해 보도록 요청.
-- Q2 (id: "Q2", category: "evidence", categoryLabel: "자료·근거 검증", timeLimitSec: 20): 보고서에 쓰인 구체적 수치·사례·그래프·결론의 근거를 어디서 찾았고 왜 선택했는지 묻는 질문.
-- Q3 (id: "Q3", category: "process", categoryLabel: "탐구 과정·확장", timeLimitSec: 20): 조사·작성 과정에서 가장 고민했던 지점이나 반론/다른 조건에 대한 본인 생각을 묻는 질문(단순 요약 암기만으로는 답하기 어려운 질문).
+- Q1 (id: "Q1", category: "concept", categoryLabel: "용어·개념 이해", timeLimitSec: 20): ${preset.q1Focus}
+- Q2 (id: "Q2", category: "evidence", categoryLabel: "자료·근거 검증", timeLimitSec: 20): ${preset.q2Focus}
+- Q3 (id: "Q3", category: "process", categoryLabel: "탐구 과정·확장", timeLimitSec: 20): ${preset.q3Focus}
 - 각 질문마다 targetExcerpt(보고서 실제 표현 인용), expectedAnswerGuide(본인 작성 시 나올 핵심 키워드 2~4개), rubricLevels(상/중/하 판정 기준)을 구체적으로 포함할 것.
 - anonId는 반드시 "${report.anonId}"로 반환할 것.
 ${stage1Context}${simContext}
@@ -185,6 +192,65 @@ ${truncateForTokenBudget(report.redactedText, 6500)}`;
     }
     throw err;
   }
+}
+
+const singleQuestionJsonSchema = oralProbeCardJsonSchema.properties.questions.items;
+
+/**
+ * 교사가 Q1/Q2/Q3 중 특정 1개 질문만 다른 관점이나 난이도로 재생성할 때 사용합니다.
+ */
+export async function regenerateSingleQuestion(
+  apiKey: string,
+  config: AssignmentConfig,
+  report: StudentReportDoc,
+  targetQuestion: OralProbeQuestion,
+  teacherHint = ''
+): Promise<OralProbeQuestion> {
+  const ai = createClient(apiKey);
+  const preset = getSubjectPreset(config.presetId);
+
+  const focusMap: Record<ProbeQuestionId, string> = {
+    Q1: preset.q1Focus,
+    Q2: preset.q2Focus,
+    Q3: preset.q3Focus,
+  };
+
+  const prompt = `교과/학년: ${config.subject} (${config.grade}) / 유형: ${preset.label} / 과제 주제: ${config.assignmentTitle}
+아래 익명 보고서(${report.anonId})의 구두 확인 질문 중 [${targetQuestion.id}: ${targetQuestion.categoryLabel}] 1개만 새롭게 다시 작성해 주세요.
+
+- 기존 질문(중복 회피): "${targetQuestion.questionText}"
+- 문항 초점: ${focusMap[targetQuestion.id]}
+${teacherHint.trim() ? `- 교사 요청 사항: ${teacherHint.trim()}` : '- 기존 질문과 다른 보고서 구절/수치/논리 포인트를 겨냥해 주세요.'}
+- 반드시 id="${targetQuestion.id}", category="${targetQuestion.category}", categoryLabel="${targetQuestion.categoryLabel}", timeLimitSec=20으로 반환하고 비낙인·교육적 어조를 유지하세요.
+
+[보고서 본문(익명)]
+${truncateForTokenBudget(report.redactedText, 5500)}`;
+
+  const interaction = await ai.interactions.create({
+    model: GEMINI_MODEL,
+    input: prompt,
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: singleQuestionJsonSchema as unknown as Record<string, unknown>,
+    },
+    generation_config: {
+      thinking_level: 'medium',
+    },
+  });
+
+  const rawText = interaction.output_text ?? '';
+  if (!rawText.trim()) {
+    throw new Error('단일 문항 재생성 응답이 비어 있습니다.');
+  }
+
+  const parsed = parseJsonSafely(rawText, OralProbeQuestionSchema);
+  return {
+    ...parsed,
+    id: targetQuestion.id,
+    category: targetQuestion.category,
+  };
 }
 
 /**

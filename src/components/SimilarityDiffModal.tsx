@@ -147,18 +147,27 @@ export const SimilarityDiffModal: React.FC<SimilarityDiffModalProps> = ({
             </div>
             <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-2">
               <span className="text-xs font-bold text-slate-900">
-                B: {formatStudent(alert.studentBAnonId)}
+                B:{' '}
+                {alert.sourceType === 'archive'
+                  ? alert.studentBAnonId
+                  : formatStudent(alert.studentBAnonId)}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  onSelectStudent(alert.studentBAnonId);
-                  dialogRef.current?.close();
-                }}
-                className="rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
-              >
-                면담 카드 열기
-              </button>
+              {alert.sourceType !== 'archive' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectStudent(alert.studentBAnonId);
+                    dialogRef.current?.close();
+                  }}
+                  className="rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
+                >
+                  면담 카드 열기
+                </button>
+              ) : (
+                <span className="rounded-lg bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                  아카이브 참조
+                </span>
+              )}
             </div>
           </div>
 

@@ -1,4 +1,5 @@
 import type {
+  ArchiveReportEntry,
   OverlapSentencePair,
   SimilarityAlert,
   StudentReportDoc,
@@ -22,7 +23,7 @@ interface PreprocessedReport {
 function normalizeForComparison(text: string): string {
   return text
     .toLowerCase()
-    .replace(/\[(?:학생명|학번|학년반번호|연락처|이메일|소속학교|고유식별번호)\]/g, ' ')
+    .replace(/\[(?:학생명|학번|학년반번호|연락처|이메일|소속학교|고유식별번호|지정비식별)\]/g, ' ')
     .replace(/[^가-힣a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -55,7 +56,7 @@ export function buildWordTrigrams(normalizedText: string): Map<string, number> {
 }
 
 /**
- * 공백 제거 3-gram/4-gram 문자 슁글 — 조사·띄어쓰기 살짝 수정한 복붙도 검출
+ * 공백 제거 4-gram 문자 슁글 — 조사·띄어쓰기 살짝 수정한 복붙도 검출
  */
 export function buildCharShingles(normalizedText: string, n = 4): Map<string, number> {
   const compact = normalizedText.replace(/\s+/g, '');
@@ -79,7 +80,6 @@ function buildSentenceTrigramSet(normalizedSentence: string): Set<string> {
       set.add(`${words[i]} ${words[i + 1]} ${words[i + 2]}`);
     }
   }
-  // 공백 제거 3-gram 문자 슁글도 병행하여 조사 변형 문장 매칭 강화
   const compact = normalizedSentence.replace(/\s+/g, '');
   for (let i = 0; i <= compact.length - 3; i += 1) {
     set.add(`#${compact.slice(i, i + 3)}`);
@@ -136,12 +136,12 @@ export function computeSetJaccard(setA: Set<string>, setB: Set<string>): {
   };
 }
 
-function preprocessReport(report: StudentReportDoc): PreprocessedReport {
-  const normalizedDoc = normalizeForComparison(report.redactedText);
+function preprocessText(anonId: string, redactedText: string): PreprocessedReport {
+  const normalizedDoc = normalizeForComparison(redactedText);
   const docWordTrigrams = buildWordTrigrams(normalizedDoc);
   const docCharNgrams = buildCharShingles(normalizedDoc, 4);
 
-  const rawSentences = splitReportSentences(report.redactedText);
+  const rawSentences = splitReportSentences(redactedText);
   const sentences = rawSentences.map((raw) => {
     const normalized = normalizeForComparison(raw);
     return {
@@ -155,7 +155,7 @@ function preprocessReport(report: StudentReportDoc): PreprocessedReport {
   const totalSentenceChars = sentences.reduce((acc, s) => acc + s.charLen, 0);
 
   return {
-    anonId: report.anonId,
+    anonId,
     sentences,
     docWordTrigrams,
     docCharNgrams,
@@ -165,124 +165,162 @@ function preprocessReport(report: StudentReportDoc): PreprocessedReport {
   };
 }
 
+function compareTwoPrepared(
+  repA: PreprocessedReport,
+  repB: PreprocessedReport,
+  minPercentThreshold: number,
+  sentenceMatchThreshold: number,
+  meta: { sourceType: 'internal' | 'archive'; archiveLabel?: string; idPrefix: string }
+): SimilarityAlert | null {
+  if (repA.docWordTrigrams.size === 0 || repB.docWordTrigrams.size === 0) return null;
+
+  const wordCosine = computeCosineSimilarity(
+    repA.docWordTrigrams,
+    repA.docWordNorm,
+    repB.docWordTrigrams,
+    repB.docWordNorm
+  );
+  const charCosine = computeCosineSimilarity(
+    repA.docCharNgrams,
+    repA.docCharNorm,
+    repB.docCharNgrams,
+    repB.docCharNorm
+  );
+
+  if (wordCosine < 0.08 && charCosine < 0.14) return null;
+
+  const docSetA = new Set(repA.docWordTrigrams.keys());
+  const docSetB = new Set(repB.docWordTrigrams.keys());
+  const docJaccard = computeSetJaccard(docSetA, docSetB).score;
+
+  const overlappingPairs: OverlapSentencePair[] = [];
+  let matchedCharsA = 0;
+  const usedTargetIdx = new Set<number>();
+
+  for (const sentA of repA.sentences) {
+    let bestIdx = -1;
+    let bestScore = 0;
+    let bestShared: string[] = [];
+
+    for (let k = 0; k < repB.sentences.length; k += 1) {
+      if (usedTargetIdx.has(k)) continue;
+      const sentB = repB.sentences[k];
+      const lenRatio =
+        Math.min(sentA.charLen, sentB.charLen) / Math.max(sentA.charLen, sentB.charLen, 1);
+      if (lenRatio < 0.4) continue;
+
+      const { score, shared } = computeSetJaccard(sentA.grams, sentB.grams);
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = k;
+        bestShared = shared;
+      }
+    }
+
+    if (bestIdx !== -1 && bestScore >= sentenceMatchThreshold) {
+      usedTargetIdx.add(bestIdx);
+      matchedCharsA += sentA.charLen;
+      overlappingPairs.push({
+        sourceSentence: sentA.raw,
+        targetSentence: repB.sentences[bestIdx].raw,
+        jaccardScore: Number(bestScore.toFixed(2)),
+        sharedGrams: bestShared,
+      });
+    }
+  }
+
+  const minTotalChars = Math.max(Math.min(repA.totalSentenceChars, repB.totalSentenceChars), 1);
+  const matchedCoverage = Math.min(1, matchedCharsA / minTotalChars);
+
+  const combinedScore = Math.max(
+    wordCosine,
+    docJaccard,
+    matchedCoverage * 0.95,
+    overlappingPairs.length >= 2 ? (wordCosine + matchedCoverage) / 2 : 0
+  );
+  const similarityPercent = Math.min(100, Math.round(combinedScore * 100));
+
+  if (similarityPercent >= minPercentThreshold || overlappingPairs.length >= 2) {
+    const effectivePercent = Math.max(
+      similarityPercent,
+      overlappingPairs.length >= 2 ? Math.round(matchedCoverage * 100) : 0
+    );
+    if (effectivePercent >= minPercentThreshold) {
+      return {
+        id: `${meta.idPrefix}-${repA.anonId}-${repB.anonId}`,
+        studentAAnonId: repA.anonId,
+        studentBAnonId: repB.anonId,
+        similarityPercent: effectivePercent,
+        cosineScore: Number(wordCosine.toFixed(3)),
+        jaccardScore: Number(docJaccard.toFixed(3)),
+        matchedCoverage: Number(matchedCoverage.toFixed(3)),
+        overlappingPairs: overlappingPairs.sort((a, b) => b.jaccardScore - a.jaccardScore),
+        severity: effectivePercent >= 50 ? 'high' : 'medium',
+        sourceType: meta.sourceType,
+        archiveLabel: meta.archiveLabel,
+      };
+    }
+  }
+
+  return null;
+}
+
 /**
- * 전체 보고서(최대 150건+) 간 100% 로컬 문장 3-gram Cosine/Jaccard 유사도 매트릭스를 산출합니다.
- * - 내부 복붙(2문단 이상 공유 또는 25% 이상 유사도) 쌍을 자동 검출하고,
- *   유사도 내림차순으로 정렬하여 교사 우선 확인 큐 최상단에 배치할 수 있도록 반환합니다.
+ * 전체 보고서 간 100% 로컬 문장 3-gram 유사도 매트릭스 산출 +
+ * 선택적 타 반/과년도 익명 아카이브(archiveEntries) 교차 대조 지원
  */
 export function analyzeInternalSimilarity(
   reports: StudentReportDoc[],
-  options?: { minPercentThreshold?: number; sentenceMatchThreshold?: number }
+  options?: {
+    minPercentThreshold?: number;
+    sentenceMatchThreshold?: number;
+    archiveEntries?: ArchiveReportEntry[];
+  }
 ): SimilarityAlert[] {
   const minPercentThreshold = options?.minPercentThreshold ?? 25;
   const sentenceMatchThreshold = options?.sentenceMatchThreshold ?? 0.45;
+  const archiveEntries = options?.archiveEntries ?? [];
 
-  if (reports.length < 2) return [];
+  if (reports.length === 0) return [];
 
-  const prepared = reports.map(preprocessReport);
+  const prepared = reports.map((r) => preprocessText(r.anonId, r.redactedText));
   const alerts: SimilarityAlert[] = [];
 
+  // 1) 현재 학급 내 보고서 간 교차 비교
   for (let i = 0; i < prepared.length; i += 1) {
-    const repA = prepared[i];
-    if (repA.docWordTrigrams.size === 0) continue;
-
     for (let j = i + 1; j < prepared.length; j += 1) {
-      const repB = prepared[j];
-      if (repB.docWordTrigrams.size === 0) continue;
-
-      const wordCosine = computeCosineSimilarity(
-        repA.docWordTrigrams,
-        repA.docWordNorm,
-        repB.docWordTrigrams,
-        repB.docWordNorm
+      const alert = compareTwoPrepared(
+        prepared[i],
+        prepared[j],
+        minPercentThreshold,
+        sentenceMatchThreshold,
+        { sourceType: 'internal', idPrefix: 'sim' }
       );
-      const charCosine = computeCosineSimilarity(
-        repA.docCharNgrams,
-        repA.docCharNorm,
-        repB.docCharNgrams,
-        repB.docCharNorm
-      );
+      if (alert) alerts.push(alert);
+    }
+  }
 
-      // 빠른 가지치기: 문서 수준 3-gram 및 4-char 유사도가 모두 극히 낮으면 문장 대조 생략
-      if (wordCosine < 0.08 && charCosine < 0.14) continue;
+  // 2) 타 반/과년도 익명 아카이브 대조
+  if (archiveEntries.length > 0) {
+    const preparedArchive = archiveEntries.map((entry) => ({
+      entry,
+      prep: preprocessText(`[${entry.archiveLabel}] ${entry.anonId}`, entry.redactedText),
+    }));
 
-      // 문서 수준 Jaccard (어절 3-gram)
-      const docSetA = new Set(repA.docWordTrigrams.keys());
-      const docSetB = new Set(repB.docWordTrigrams.keys());
-      const docJaccard = computeSetJaccard(docSetA, docSetB).score;
-
-      // 문장 단위 겹침 대조 (병렬 모달 하이라이트용)
-      const overlappingPairs: OverlapSentencePair[] = [];
-      let matchedCharsA = 0;
-      const usedTargetIdx = new Set<number>();
-
-      for (const sentA of repA.sentences) {
-        let bestIdx = -1;
-        let bestScore = 0;
-        let bestShared: string[] = [];
-
-        for (let k = 0; k < repB.sentences.length; k += 1) {
-          if (usedTargetIdx.has(k)) continue;
-          const sentB = repB.sentences[k];
-          // 길이 차이가 너무 크면 스킵
-          const lenRatio =
-            Math.min(sentA.charLen, sentB.charLen) /
-            Math.max(sentA.charLen, sentB.charLen, 1);
-          if (lenRatio < 0.4) continue;
-
-          const { score, shared } = computeSetJaccard(sentA.grams, sentB.grams);
-          if (score > bestScore) {
-            bestScore = score;
-            bestIdx = k;
-            bestShared = shared;
+    for (const repA of prepared) {
+      for (const { entry, prep: repArc } of preparedArchive) {
+        const alert = compareTwoPrepared(
+          repA,
+          repArc,
+          minPercentThreshold,
+          sentenceMatchThreshold,
+          {
+            sourceType: 'archive',
+            archiveLabel: entry.archiveLabel,
+            idPrefix: `arc-${entry.archiveId}`,
           }
-        }
-
-        if (bestIdx !== -1 && bestScore >= sentenceMatchThreshold) {
-          usedTargetIdx.add(bestIdx);
-          matchedCharsA += sentA.charLen;
-          overlappingPairs.push({
-            sourceSentence: sentA.raw,
-            targetSentence: repB.sentences[bestIdx].raw,
-            jaccardScore: Number(bestScore.toFixed(2)),
-            sharedGrams: bestShared,
-          });
-        }
-      }
-
-      const minTotalChars = Math.max(
-        Math.min(repA.totalSentenceChars, repB.totalSentenceChars),
-        1
-      );
-      const matchedCoverage = Math.min(1, matchedCharsA / minTotalChars);
-
-      // 최종 유사도(%): 문장 겹침 커버리지와 어절 3-gram 코사인의 가중 결합 + 최대치 반영
-      const combinedScore = Math.max(
-        wordCosine,
-        docJaccard,
-        matchedCoverage * 0.95,
-        overlappingPairs.length >= 2 ? (wordCosine + matchedCoverage) / 2 : 0
-      );
-      const similarityPercent = Math.min(100, Math.round(combinedScore * 100));
-
-      if (similarityPercent >= minPercentThreshold || overlappingPairs.length >= 2) {
-        const effectivePercent = Math.max(
-          similarityPercent,
-          overlappingPairs.length >= 2 ? Math.round(matchedCoverage * 100) : 0
         );
-        if (effectivePercent >= minPercentThreshold) {
-          alerts.push({
-            id: `sim-${repA.anonId}-${repB.anonId}`,
-            studentAAnonId: repA.anonId,
-            studentBAnonId: repB.anonId,
-            similarityPercent: effectivePercent,
-            cosineScore: Number(wordCosine.toFixed(3)),
-            jaccardScore: Number(docJaccard.toFixed(3)),
-            matchedCoverage: Number(matchedCoverage.toFixed(3)),
-            overlappingPairs: overlappingPairs.sort((a, b) => b.jaccardScore - a.jaccardScore),
-            severity: effectivePercent >= 50 ? 'high' : 'medium',
-          });
-        }
+        if (alert) alerts.push(alert);
       }
     }
   }
@@ -291,7 +329,7 @@ export function analyzeInternalSimilarity(
 }
 
 /**
- * 특정 학생의 최고 내부 유사도(%) 및 관련 알림 목록 반환
+ * 특정 학생의 최고 내부/아카이브 유사도(%) 및 관련 알림 목록 반환
  */
 export function getStudentSimilaritySummary(
   anonId: string,
@@ -309,8 +347,8 @@ export function getStudentSimilaritySummary(
 
 /**
  * 교사 우선 확인 큐 정렬:
- * 1순위: 내부 유사도 ≥ 50% (높은 순)
- * 2순위: 내부 유사도 25~49% 또는 문체 급변/전문어 밀도 주의 신호
+ * 1순위: 내부/아카이브 유사도 ≥ 50% (높은 순)
+ * 2순위: 유사도 25~49% 또는 문체 급변/전문어 밀도 주의 신호
  * 3순위: 익명 번호 순 (학생 01, 학생 02, ...)
  */
 export function sortReportsForPriorityQueue(

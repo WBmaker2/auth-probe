@@ -127,11 +127,12 @@ export function parseIdentityFromFileName(
 }
 
 /**
- * 보고서 본문·표지 상단에서 실명, 학번, 반/번호, 이메일, 전화번호를 완전 제거(Zero-PII)합니다.
+ * 보고서 본문·표지 상단에서 실명, 학번, 반/번호, 이메일, 전화번호, 교사 지정 추가 비식별어를 완전 제거(Zero-PII)합니다.
  */
 export function redactReportText(
   rawText: string,
-  identity: LocalStudentIdentity
+  identity: LocalStudentIdentity,
+  customRedactTerms: string[] = []
 ): RedactionResult {
   let text = rawText;
   let redactionCount = 0;
@@ -233,6 +234,16 @@ export function redactReportText(
 
   // 5) 학교명 패턴 (OO고등학교 / OO중학교) — 표지 소속 노출 방지
   replaceWithTrack(/[가-힣]{2,8}(?:고등학교|중학교|고교)/g, '[소속학교]', '학교명');
+
+  // 6) 교사 지정 추가 비식별어 (동아리명, 지도교사명, 지역명 등)
+  const cleanedCustom = customRedactTerms
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2)
+    .sort((a, b) => b.length - a.length);
+
+  for (const term of cleanedCustom) {
+    replaceWithTrack(new RegExp(escapeRegex(term), 'gi'), '[지정비식별]', '교사 지정 비식별어');
+  }
 
   return {
     redactedText: text.trim(),

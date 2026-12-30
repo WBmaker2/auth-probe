@@ -3,6 +3,7 @@ import type {
   LocalStudentIdentity,
   OralGradingRecord,
   SimilarityAlert,
+  StudentFeedbackDraft,
   StudentReportDoc,
 } from '../../types/authProbe';
 import { getStudentSimilaritySummary } from '../analyzer/internalSimilarity';
@@ -13,6 +14,7 @@ export interface OralCsvExportInput {
   reports: StudentReportDoc[];
   similarityAlerts: SimilarityAlert[];
   gradingRecords: Record<string, OralGradingRecord>;
+  feedbackDrafts?: Record<string, StudentFeedbackDraft>;
   includeRealNames: boolean;
 }
 
@@ -31,7 +33,14 @@ function escapeCsvCell(value: string | number): string {
  * 출력 시점에만 로컬 LocalStudentIdentity(학번·성명)를 재결합합니다.
  */
 export function buildOralGradingCsv(input: OralCsvExportInput): string {
-  const { identities, reports, similarityAlerts, gradingRecords, includeRealNames } = input;
+  const {
+    identities,
+    reports,
+    similarityAlerts,
+    gradingRecords,
+    feedbackDrafts = {},
+    includeRealNames,
+  } = input;
 
   const headers = [
     '익명코드',
@@ -45,6 +54,8 @@ export function buildOralGradingCsv(input: OralCsvExportInput): string {
     '최종 판정',
     '면담 완료',
     '교사 메모',
+    '학생 성장 피드백',
+    'NEIS 세특 참고 초안',
   ];
 
   const rows: string[] = [headers.map(escapeCsvCell).join(',')];
@@ -53,6 +64,7 @@ export function buildOralGradingCsv(input: OralCsvExportInput): string {
     const id = identities[report.anonId];
     const sim = getStudentSimilaritySummary(report.anonId, similarityAlerts);
     const rec = gradingRecords[report.anonId];
+    const draft = feedbackDrafts[report.anonId];
 
     const row = [
       report.anonId,
@@ -66,6 +78,8 @@ export function buildOralGradingCsv(input: OralCsvExportInput): string {
       rec?.finalVerdict ?? (rec?.completed ? '판정 완료' : '미실시'),
       rec?.completed ? 'Y' : 'N',
       rec?.teacherNote ?? '',
+      draft?.studentFeedback ?? '',
+      draft?.neisDraft ?? '',
     ];
 
     rows.push(row.map(escapeCsvCell).join(','));

@@ -1,5 +1,3 @@
-import { extractTextFromPdfBuffer } from './pdfTextExtractor';
-import { extractTextFromDocxBuffer, extractTextFromHwpxBuffer } from './hwpxTextExtractor';
 import {
   computeLocalStyleMetrics,
   detectFileType,
@@ -11,32 +9,41 @@ import type { LocalStudentIdentity, StudentReportDoc } from '../../types/authPro
 export interface ParsedUploadedReport {
   identity: LocalStudentIdentity;
   report: StudentReportDoc;
+  rawFile?: File; // 스캔 PDF OCR 폴백용 로컬 메모리 참조 (IndexedDB/API 저장 안 함)
 }
 
 /**
- * 업로드된 File(PDF/HWPX/DOCX/TXT)을 브라우저 로컬에서 파싱하고
+ * 업로드된 File(PDF/HWPX/DOCX/TXT)을 브라우저 로컬에서 동적 로드된 파서로 추출하고
  * 실명 분리(LocalStudentIdentity) + Zero-PII 마스킹 + 로컬 문체 지표를 생성합니다.
  */
 export async function parseAndAnonymizeFile(
   file: File,
-  index: number
+  index: number,
+  customRedactTerms: string[] = []
 ): Promise<ParsedUploadedReport> {
   const fileType = detectFileType(file.name);
   let rawText = '';
   let parseWarning: string | undefined;
+  let needsOcr = false;
 
   if (fileType === 'pdf') {
     const buffer = await file.arrayBuffer();
+    const { extractTextFromPdfBuffer } = await import('./pdfTextExtractor');
     const res = await extractTextFromPdfBuffer(buffer);
     rawText = res.text;
     parseWarning = res.warning;
+    if (rawText.replace(/\s+/g, '').length < 40) {
+      needsOcr = true;
+    }
   } else if (fileType === 'hwpx') {
     const buffer = await file.arrayBuffer();
+    const { extractTextFromHwpxBuffer } = await import('./hwpxTextExtractor');
     const res = await extractTextFromHwpxBuffer(buffer);
     rawText = res.text;
     parseWarning = res.warning;
   } else if (fileType === 'docx') {
     const buffer = await file.arrayBuffer();
+    const { extractTextFromDocxBuffer } = await import('./hwpxTextExtractor');
     const res = await extractTextFromDocxBuffer(buffer);
     rawText = res.text;
     parseWarning = res.warning;
@@ -48,7 +55,7 @@ export async function parseAndAnonymizeFile(
   }
 
   const identity = parseIdentityFromFileName(file.name, index);
-  const redaction = redactReportText(rawText, identity);
+  const redaction = redactReportText(rawText, identity, customRedactTerms);
 
   // 표지에서 실명/학번이 더 정확히 발견된 경우 로컬 맵만 보강 (API 전송 안 함)
   if (redaction.detectedName && identity.studentName.includes('미기재')) {
@@ -72,7 +79,12 @@ export async function parseAndAnonymizeFile(
     wordCount,
     uploadedAt: Date.now(),
     parseWarning,
+    needsOcr,
   };
 
-  return { identity, report };
+  return {
+    identity,
+    report,
+    rawFile: needsOcr ? file : undefined,
+  };
 }

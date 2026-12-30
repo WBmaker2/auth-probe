@@ -1,4 +1,3 @@
-import JSZip from 'jszip';
 import {
   HWPX_MIMETYPE,
   buildContainerXml,
@@ -12,8 +11,10 @@ import { buildOralSectionXml, type OralRecordBuildInput } from './templates/oral
 /**
  * OWPML (KS X 6101) 규격 구두 확인 평가 기록지 .hwpx 바이너리를 생성합니다.
  * - 규격 준수: `mimetype` 파일을 ZIP 최우선 엔트리로 무압축(STORE) 배치합니다.
+ * - 번들 경량화를 위해 JSZip은 출력 시점에 동적 로드합니다.
  */
 export async function buildOralRecordHwpxBytes(input: OralRecordBuildInput): Promise<Uint8Array> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const isoDate = new Date().toISOString();
   const docTitle = `${input.config.subject}_${input.config.assignmentTitle}_구두확인평가기록지`;

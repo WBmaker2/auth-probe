@@ -11,32 +11,51 @@ import {
   Pause,
   Play,
   RefreshCw,
+  ScanLine,
   ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
   Wand2,
 } from 'lucide-react';
+import { SUBJECT_PRESET_LIST } from '../data/subjectPresets';
 import type {
   AnalysisProgress,
   AssignmentConfig,
   LocalStudentIdentity,
+  SessionMeta,
   SimilarityAlert,
   StudentReportDoc,
 } from '../types/authProbe';
+import { SessionManagerBar } from './SessionManagerBar';
 
 interface ReportUploadPanelProps {
+  sessionsList: SessionMeta[];
+  activeSessionId: string;
+  sessionName: string;
+  archiveCount: number;
+  onSwitchSession: (id: string) => void;
+  onCreateSession: () => void;
+  onRenameSession: (name: string) => void;
+  onDeleteSession: (id: string) => void;
+  onExportTransfer: (includeRealNames: boolean) => void;
+  onImportTransfer: (file: File) => void;
+  onExportArchive: () => void;
+  onImportArchive: (file: File) => void;
+  onClearArchive: () => void;
   apiKey: string;
   onApiKeyChange: (key: string) => void;
   apiKeyCheckStatus: { state: 'idle' | 'checking' | 'ok' | 'error'; message: string };
   onCheckApiKey: () => void;
   config: AssignmentConfig;
   onConfigChange: (next: AssignmentConfig) => void;
+  onApplyCustomRedactTerms: (terms: string[]) => void;
   reports: StudentReportDoc[];
   identities: Record<string, LocalStudentIdentity>;
   similarityAlerts: SimilarityAlert[];
   showRealNames: boolean;
   isParsingFiles: boolean;
+  isRunningOcr: boolean;
   parseFeedback: string;
   restoredFromDb: boolean;
   analysisProgress: AnalysisProgress;
@@ -47,8 +66,10 @@ interface ReportUploadPanelProps {
     priorityCount: number;
     highSimPairs: number;
     totalRedactions: number;
+    needsOcrCount: number;
   };
   onUploadFiles: (files: FileList | File[]) => void;
+  onRunScannedPdfOcr: (options: { skipFirstCoverPage: boolean; maskTopHeaderPercent: number }) => void;
   onLoadDemo: () => void;
   onStartGemini: (forceRegenerate?: boolean) => void;
   onPauseGemini: () => void;
@@ -59,22 +80,38 @@ interface ReportUploadPanelProps {
 }
 
 export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
+  sessionsList,
+  activeSessionId,
+  sessionName,
+  archiveCount,
+  onSwitchSession,
+  onCreateSession,
+  onRenameSession,
+  onDeleteSession,
+  onExportTransfer,
+  onImportTransfer,
+  onExportArchive,
+  onImportArchive,
+  onClearArchive,
   apiKey,
   onApiKeyChange,
   apiKeyCheckStatus,
   onCheckApiKey,
   config,
   onConfigChange,
+  onApplyCustomRedactTerms,
   reports,
   identities,
   similarityAlerts,
   showRealNames,
   isParsingFiles,
+  isRunningOcr,
   parseFeedback,
   restoredFromDb,
   analysisProgress,
   stats,
   onUploadFiles,
+  onRunScannedPdfOcr,
   onLoadDemo,
   onStartGemini,
   onPauseGemini,
@@ -86,6 +123,10 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [showKey, setShowKey] = useState(false);
+  const [customTermsInput, setCustomTermsInput] = useState(
+    (config.customRedactTerms ?? []).join(', ')
+  );
+  const [skipCoverPageOcr, setSkipCoverPageOcr] = useState(true);
   const apiKeyInputId = useId();
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -109,7 +150,25 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
       : 0;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+    <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:px-6">
+      {/* 멀티 학급 세션 & PC↔태블릿 이관 & 타 반 비교 바 */}
+      <SessionManagerBar
+        sessions={sessionsList}
+        activeSessionId={activeSessionId}
+        activeSessionName={sessionName}
+        archiveCount={archiveCount}
+        hasReports={reports.length > 0}
+        onSwitchSession={onSwitchSession}
+        onCreateSession={onCreateSession}
+        onRenameSession={onRenameSession}
+        onDeleteSession={onDeleteSession}
+        onExportTransfer={onExportTransfer}
+        onImportTransfer={onImportTransfer}
+        onExportArchive={onExportArchive}
+        onImportArchive={onImportArchive}
+        onClearArchive={onClearArchive}
+      />
+
       {/* 비낙인 원칙 & Zero-PII 안내 배너 */}
       <section className="rounded-2xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50 via-white to-emerald-50/70 p-5 shadow-xs">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -149,15 +208,50 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
         </div>
       </section>
 
-      {/* 2단 구성: 과제 정보 + BYOK API 설정 */}
+      {/* 2단 구성: 과제 정보(교과 5대 프리셋 + 커스텀 PII) + BYOK API 설정 */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* 수행평가 기본 정보 */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7">
-          <div className="mb-4 flex items-center justify-between">
-            <h3 className="text-base font-bold text-slate-900">1. 수행평가 과제 정보</h3>
-            <span className="text-xs text-slate-500">구두 확인 기록지(.hwpx) 헤더에 자동 반영</span>
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="text-base font-bold text-slate-900">1. 수행평가 과제 정보 &amp; 교과 프리셋</h3>
+            <span className="text-xs text-slate-500">질문 초점·기록지(.hwpx) 자동 반영</span>
           </div>
-          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+
+          {/* 교과·과제 유형 5대 프리셋 */}
+          <div className="mb-4">
+            <p className="mb-1.5 text-xs font-semibold text-slate-600">
+              수행평가 유형 프리셋 (Q1·Q2·Q3 질문 초점 자동 최적화)
+            </p>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              {SUBJECT_PRESET_LIST.map((preset) => {
+                const active = config.presetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      onConfigChange({
+                        ...config,
+                        presetId: preset.id,
+                        subject: config.subject || preset.defaultSubject,
+                      })
+                    }
+                    className={`rounded-xl border px-2.5 py-2 text-left transition ${
+                      active
+                        ? 'border-indigo-500 bg-indigo-50 text-indigo-900 ring-1 ring-indigo-500/30'
+                        : 'border-slate-200 bg-slate-50/50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">{preset.label}</p>
+                    <p className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">
+                      {preset.shortDesc}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="space-y-1 text-xs font-medium text-slate-600">
               <span>학교명</span>
               <input
@@ -212,7 +306,7 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
                 className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
               />
             </label>
-            <label className="space-y-1 text-xs font-medium text-slate-600 sm:col-span-2">
+            <label className="space-y-1 text-xs font-medium text-slate-600">
               <span>담당 교사 성명</span>
               <input
                 type="text"
@@ -222,6 +316,31 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
                 className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
               />
             </label>
+            <div className="space-y-1 text-xs font-medium text-slate-600">
+              <span>추가 비식별 단어 (동아리·지역명 쉼표 구분)</span>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={customTermsInput}
+                  onChange={(e) => setCustomTermsInput(e.target.value)}
+                  placeholder="예: 과학동아리, 분당구"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const terms = customTermsInput
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    onApplyCustomRedactTerms(terms);
+                  }}
+                  className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                >
+                  마스킹 적용
+                </button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -291,11 +410,12 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
           </div>
 
           <div className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
-            <p className="font-semibold text-slate-800">2단계 고속 배치 전략</p>
+            <p className="font-semibold text-slate-800">v2.0 2단계 고속 배치 + 확장 기능</p>
             <ul className="mt-1 space-y-0.5 text-[11px] leading-relaxed">
-              <li>• Stage 1: 3~5건 배치 · <code className="text-indigo-700">thinking: minimal</code> (핵심 논리·전문어 추출)</li>
-              <li>• Stage 2: 학생별 질문 3종 · <code className="text-indigo-700">thinking: medium</code> (상/중/하 루브릭)</li>
-              <li>• 429 한도 시 자동 순차 폴백 + IndexedDB 체크포인트 이어하기</li>
+              <li>• 교과 5대 프리셋 맞춤형 Stage 1(`minimal`) · Stage 2(`medium`)</li>
+              <li>• 스캔 PDF 표지 보호 마스킹 + 멀티모달 OCR 자동 폴백</li>
+              <li>• Web Worker 150건+ 고속 유사도 + 타 반/과년도 아카이브 비교</li>
+              <li>• 구두 확인 기반 학생 성장 피드백 · NEIS 세특 참고 초안 생성</li>
             </ul>
           </div>
         </section>
@@ -309,7 +429,7 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
               3. 학생 탐구보고서 다건 업로드 (20~150건 지원)
             </h3>
             <p className="text-xs text-slate-500">
-              PDF · HWPX · DOCX · TXT 파일을 끌어다 놓으면 브라우저에서 즉시 텍스트 추출, 실명 마스킹, 학생 간 3-gram 유사도를 계산합니다.
+              PDF · HWPX · DOCX · TXT 파일을 끌어다 놓으면 브라우저에서 즉시 텍스트 추출, 실명 마스킹, Web Worker 3-gram 유사도를 계산합니다.
             </p>
           </div>
           {reports.length > 0 && (
@@ -319,7 +439,7 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              세션 초기화
+              현재 세션 비우기
             </button>
           )}
         </div>
@@ -398,6 +518,45 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
           </div>
         )}
 
+        {/* 스캔본 PDF 멀티모달 OCR 폴백 배너 */}
+        {stats.needsOcrCount > 0 && (
+          <div className="mt-3 flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50/80 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <p className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                <ScanLine className="h-4 w-4 text-amber-700" />
+                텍스트가 없는 스캔본/이미지 PDF {stats.needsOcrCount}건이 감지되었습니다
+              </p>
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-800">
+                <input
+                  type="checkbox"
+                  checked={skipCoverPageOcr}
+                  onChange={(e) => setSkipCoverPageOcr(e.target.checked)}
+                  className="rounded border-amber-400"
+                />
+                Zero-PII 보호: 1페이지 표지 제외(2쪽 이상 PDF) 및 상단 18% 자동 마스킹 후 OCR 전송
+              </label>
+            </div>
+            <button
+              type="button"
+              disabled={isRunningOcr || !apiKey.trim()}
+              onClick={() =>
+                onRunScannedPdfOcr({
+                  skipFirstCoverPage: skipCoverPageOcr,
+                  maskTopHeaderPercent: 18,
+                })
+              }
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-amber-700 disabled:opacity-50"
+            >
+              {isRunningOcr ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ScanLine className="h-3.5 w-3.5" />
+              )}
+              {isRunningOcr ? 'OCR 복원 중…' : 'Gemini 안전 OCR 실행'}
+            </button>
+          </div>
+        )}
+
         {/* 요약 지표 + 내부 유사도 알림 + Gemini 실행 컨트롤 */}
         {reports.length > 0 && (
           <div className="mt-5 space-y-4 border-t border-slate-100 pt-5">
@@ -415,7 +574,7 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
                 </p>
               </div>
               <div className="rounded-xl border border-rose-200/80 bg-rose-50/50 p-3">
-                <p className="text-[11px] font-medium text-rose-700">내부 유사도 50%↑ 쌍</p>
+                <p className="text-[11px] font-medium text-rose-700">유사도 50%↑ 쌍</p>
                 <p className="mt-0.5 text-xl font-bold tabular-nums text-rose-700">
                   {stats.highSimPairs}쌍
                 </p>
@@ -428,12 +587,12 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
               </div>
             </div>
 
-            {/* 내부 복붙 유사도 즉시 탐지 알림 목록 */}
+            {/* 내부/아카이브 복붙 유사도 즉시 탐지 알림 목록 */}
             {similarityAlerts.length > 0 && (
               <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-4">
                 <div className="mb-2.5 flex items-center gap-2 text-sm font-bold text-rose-900">
                   <AlertTriangle className="h-4 w-4 text-rose-600" />
-                  로컬 3-gram 학생 간 문단 중복 알림 ({similarityAlerts.length}쌍 검출 — 우선 확인 큐 최상단 자동 정렬)
+                  로컬 3-gram 문단 중복 알림 ({similarityAlerts.length}쌍 검출 — 우선 확인 큐 최상단 자동 정렬)
                 </div>
                 <div className="space-y-2">
                   {similarityAlerts.map((alert) => (
@@ -451,12 +610,19 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
                         >
                           유사도 {alert.similarityPercent}%
                         </span>
+                        {alert.sourceType === 'archive' && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                            타 반/과년도 아카이브
+                          </span>
+                        )}
                         <span className="font-semibold text-slate-900">
                           {getStudentLabel(alert.studentAAnonId)}
                         </span>
                         <span className="text-slate-400">↔</span>
                         <span className="font-semibold text-slate-900">
-                          {getStudentLabel(alert.studentBAnonId)}
+                          {alert.sourceType === 'archive'
+                            ? alert.studentBAnonId
+                            : getStudentLabel(alert.studentBAnonId)}
                         </span>
                         <span className="text-slate-500">
                           (겹침 문장 {alert.overlappingPairs.length}건)
@@ -535,7 +701,6 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
                           type="button"
                           onClick={onGenerateLocalFallback}
                           className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
-                          title="API 키 없이 보고서 본문 기반으로 기본 구두 확인 질문을 즉시 생성합니다."
                         >
                           <Wand2 className="h-3.5 w-3.5" />
                           오프라인 기본 질문 채우기
@@ -546,7 +711,6 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
                 </div>
               </div>
 
-              {/* 진행률 바 */}
               <div className="mt-3">
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
                   <div
@@ -564,7 +728,7 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
                   <span>
                     {analysisProgress.currentBatchAnonIds.length > 0
                       ? `처리 중: ${analysisProgress.currentBatchAnonIds.join(', ')}`
-                      : `체크포인트 자동 저장 활성`}
+                      : `IndexedDB 멀티 세션 자동 저장 활성`}
                   </span>
                   <span>
                     {analysisProgress.completedCount} / {analysisProgress.totalCount} ({progressRatio}%)

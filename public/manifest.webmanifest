@@ -1,0 +1,10 @@
+{
+  "name": "AuthProbe — 1분 구두 확인 평가기",
+  "short_name": "AuthProbe",
+  "description": "수행평가·탐구보고서 1분 구두 확인 질문 생성 & 이해도 검증기 (Zero-PII)",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#4f46e5",
+  "lang": "ko"
+}

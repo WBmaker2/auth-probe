@@ -1,5 +1,12 @@
 export type ReportFileType = 'pdf' | 'hwpx' | 'docx' | 'txt';
 
+export type SubjectPresetId =
+  | 'general-inquiry'
+  | 'science-lab'
+  | 'social-policy'
+  | 'korean-essay'
+  | 'cs-coding';
+
 export interface AssignmentConfig {
   schoolName: string;
   subject: string;
@@ -7,6 +14,8 @@ export interface AssignmentConfig {
   assignmentTitle: string;
   teacherName: string;
   evaluationDate: string;
+  presetId: SubjectPresetId;
+  customRedactTerms: string[]; // 교사 추가 비식별 단어 (동아리명·지역명·지도교사명 등)
 }
 
 /**
@@ -45,6 +54,8 @@ export interface StudentReportDoc {
   wordCount: number;
   uploadedAt: number;
   parseWarning?: string;
+  needsOcr?: boolean;
+  ocrCompleted?: boolean;
 }
 
 export interface OverlapSentencePair {
@@ -64,6 +75,15 @@ export interface SimilarityAlert {
   matchedCoverage: number; // 0~1
   overlappingPairs: OverlapSentencePair[];
   severity: 'high' | 'medium'; // high >= 50%, medium >= 25%
+  sourceType?: 'internal' | 'archive'; // 현재 학급 내 vs 타 반/과년도 아카이브
+  archiveLabel?: string; // 예: "2025 1학년 3반 아카이브"
+}
+
+export interface ArchiveReportEntry {
+  archiveId: string;
+  archiveLabel: string;
+  anonId: string;
+  redactedText: string;
 }
 
 export interface Stage1Signal {
@@ -106,10 +126,21 @@ export interface OralProbeCard {
   questions: [OralProbeQuestion, OralProbeQuestion, OralProbeQuestion];
   generatedAt: number;
   source: 'gemini' | 'demo' | 'local-fallback';
+  editedByTeacher?: boolean;
 }
 
 export type GradeLevel = '상' | '중' | '하';
 export type FinalVerdict = '이해 확인' | '부분 이해(보완)' | '재확인 필요';
+
+export interface StudentFeedbackDraft {
+  anonId: string;
+  studentFeedback: string; // 학생에게 전달하는 성장 중심 피드백 2~3문장
+  neisDraft: string; // 교과 세특/과정 중심 관찰 기록 참고 초안 (NEIS 500바이트 내외)
+  strengths: string[];
+  nextSteps: string[];
+  generatedAt: number;
+  source: 'gemini' | 'local-fallback';
+}
 
 export interface OralGradingRecord {
   anonId: string;
@@ -133,16 +164,47 @@ export interface AnalysisProgress {
   errorMessage?: string;
 }
 
+export interface SessionMeta {
+  id: string;
+  name: string;
+  subject: string;
+  grade: string;
+  reportCount: number;
+  completedCount: number;
+  updatedAt: number;
+}
+
 export interface SessionCheckpoint {
   id: string;
+  name: string;
   updatedAt: number;
   config: AssignmentConfig;
   identities: Record<string, LocalStudentIdentity>;
   reports: StudentReportDoc[];
   similarityAlerts: SimilarityAlert[];
+  archiveEntries: ArchiveReportEntry[];
   stage1Signals: Record<string, Stage1Signal>;
   probeCards: Record<string, OralProbeCard>;
   gradingRecords: Record<string, OralGradingRecord>;
+  feedbackDrafts: Record<string, StudentFeedbackDraft>;
+}
+
+export interface StudentDisplayPayload {
+  type: 'SYNC_STUDENT_DISPLAY';
+  assignmentTitle: string;
+  subject: string;
+  anonId: string;
+  displayLabel: string; // 실명 비노출 기본, 익명 코드 중심
+  secondsLeft: number;
+  isTimerRunning: boolean;
+  activeQuestionId: ProbeQuestionId | 'ALL';
+  questions: Array<{
+    id: ProbeQuestionId;
+    categoryLabel: string;
+    timeLimitSec: number;
+    questionText: string;
+  }>;
+  updatedAt: number;
 }
 
 export type QueueFilterMode = 'all' | 'priority' | 'pending' | 'completed';

@@ -1,32 +1,61 @@
 import { useState } from 'react';
 import {
+  BarChart3,
   CheckCircle2,
   Download,
   Eye,
   EyeOff,
+  FileArchive,
   FileSpreadsheet,
   FileText,
   Mic,
   Printer,
   Settings2,
 } from 'lucide-react';
+import { ClassInsightsModal } from './components/ClassInsightsModal';
 import { OralInterviewCard } from './components/OralInterviewCard';
 import { PrintRecordSheet } from './components/PrintRecordSheet';
 import { ReportUploadPanel } from './components/ReportUploadPanel';
 import { SimilarityDiffModal } from './components/SimilarityDiffModal';
+import {
+  StudentExternalDisplayPage,
+  StudentQuestionViewModal,
+} from './components/StudentQuestionDisplay';
 import { StudentQueueSidebar } from './components/StudentQueueSidebar';
 import { useOralProbeSession } from './hooks/useOralProbeSession';
+import { useStudentDisplayBroadcaster } from './hooks/useStudentDisplaySync';
 import { getStudentSimilaritySummary } from './services/analyzer/internalSimilarity';
+import { downloadIndividualNoticesZip } from './services/export/individualNoticeHwpxBuilder';
 import { downloadOralGradingCsv } from './services/export/oralCsvExporter';
 import { downloadOralRecordHwpx } from './services/export/oralRecordHwpxBuilder';
-import type { SimilarityAlert } from './types/authProbe';
+import type { SimilarityAlert, StudentDisplayPayload } from './types/authProbe';
 
 type ActiveView = 'setup' | 'interview';
 
+function isStudentDisplayRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  return new URLSearchParams(window.location.search).get('view') === 'student-display';
+}
+
 export function App() {
+  // 보조 모니터/학생 창 전용 라우트 (?view=student-display)
+  if (isStudentDisplayRoute()) {
+    return <StudentExternalDisplayPage />;
+  }
+
+  return <TeacherWorkspaceApp />;
+}
+
+function TeacherWorkspaceApp() {
   const session = useOralProbeSession();
+  const displaySync = useStudentDisplayBroadcaster();
+
   const [activeView, setActiveView] = useState<ActiveView>('setup');
   const [activeDiffAlert, setActiveDiffAlert] = useState<SimilarityAlert | null>(null);
+  const [studentModalPayload, setStudentModalPayload] = useState<StudentDisplayPayload | null>(
+    null
+  );
+  const [insightsOpen, setInsightsOpen] = useState(false);
   const [exportToast, setExportToast] = useState<string>('');
   const [isExportingHwpx, setIsExportingHwpx] = useState(false);
 
@@ -34,7 +63,7 @@ export function App() {
     setExportToast(msg);
     window.setTimeout(() => {
       setExportToast((prev) => (prev === msg ? '' : prev));
-    }, 3500);
+    }, 3800);
   };
 
   const selectedReport =
@@ -58,9 +87,28 @@ export function App() {
       });
       showToast(`구두 확인 평가 기록지(.hwpx) 다운로드 완료: ${fileName}`);
     } catch (err) {
-      showToast(
-        `HWPX 생성 오류: ${err instanceof Error ? err.message : '알 수 없는 오류'}`
-      );
+      showToast(`HWPX 생성 오류: ${err instanceof Error ? err.message : '알 수 없는 오류'}`);
+    } finally {
+      setIsExportingHwpx(false);
+    }
+  };
+
+  const handleExportIndividualZip = async () => {
+    if (session.reports.length === 0) return;
+    setIsExportingHwpx(true);
+    try {
+      const fileName = await downloadIndividualNoticesZip({
+        config: session.config,
+        identities: session.identities,
+        reports: session.sortedReports,
+        probeCards: session.probeCards,
+        gradingRecords: session.gradingRecords,
+        feedbackDrafts: session.feedbackDrafts,
+        includeRealNames: session.showRealNames,
+      });
+      showToast(`개별 구두 확인서(.hwpx) 일괄 ZIP 다운로드 완료: ${fileName}`);
+    } catch (err) {
+      showToast(`개별 확인서 ZIP 오류: ${err instanceof Error ? err.message : '알 수 없는 오류'}`);
     } finally {
       setIsExportingHwpx(false);
     }
@@ -74,6 +122,7 @@ export function App() {
       reports: session.sortedReports,
       similarityAlerts: session.similarityAlerts,
       gradingRecords: session.gradingRecords,
+      feedbackDrafts: session.feedbackDrafts,
       includeRealNames: session.showRealNames,
     });
     showToast(`수행평가 CSV 다운로드 완료: ${fileName}`);
@@ -83,8 +132,8 @@ export function App() {
     window.print();
   };
 
-  const handleLoadDemoAndSwitch = () => {
-    session.loadDemoDataset();
+  const handleLoadDemoAndSwitch = async () => {
+    await session.loadDemoDataset();
     setActiveView('interview');
     showToast('샘플 10건(내부 복붙 1쌍 + 문체 급변 2건 포함)이 준비되었습니다.');
   };
@@ -105,7 +154,7 @@ export function App() {
                   AuthProbe
                 </h1>
                 <span className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
-                  Zero-PII
+                  v2.0 Zero-PII
                 </span>
               </div>
               <p className="text-[11px] text-slate-500">
@@ -153,8 +202,19 @@ export function App() {
             </button>
           </nav>
 
-          {/* 우측 컨트롤: 실명 표시 토글 + 출력 버튼 */}
-          <div className="flex flex-wrap items-center gap-2">
+          {/* 우측 컨트롤: 인사이트/세특 + 실명 표시 토글 + 출력 버튼 */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {session.reports.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setInsightsOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100"
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                학급 인사이트·세특
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => session.setShowRealNames((prev) => !prev)}
@@ -163,7 +223,6 @@ export function App() {
                   ? 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   : 'border-emerald-300 bg-emerald-50 text-emerald-800'
               }`}
-              title="교실 프로젝터/태블릿 화면 보호용: 익명 모드를 켜면 실명 대신 학생 01~35 코드만 표시됩니다."
             >
               {session.showRealNames ? (
                 <>
@@ -191,8 +250,18 @@ export function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={handleExportIndividualZip}
+                  disabled={isExportingHwpx}
+                  title="학생 1인 1매 개별 구두 확인서(.hwpx, 서명란 포함)를 ZIP으로 일괄 저장합니다."
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <FileArchive className="h-3.5 w-3.5 text-indigo-600" />
+                  <span className="hidden xl:inline">개별확인서 ZIP</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleExportCsv}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
                   CSV
@@ -204,7 +273,7 @@ export function App() {
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
                 >
                   <Printer className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">A4 인쇄</span>
+                  <span className="hidden sm:inline">인쇄</span>
                 </button>
               </>
             )}
@@ -228,23 +297,62 @@ export function App() {
       <main className="no-print">
         {activeView === 'setup' ? (
           <ReportUploadPanel
+            sessionsList={session.sessionsList}
+            activeSessionId={session.activeSessionId}
+            sessionName={session.sessionName}
+            archiveCount={session.archiveEntries.length}
+            onSwitchSession={(id) => void session.switchSession(id)}
+            onCreateSession={() => void session.createNewSession()}
+            onRenameSession={session.setSessionName}
+            onDeleteSession={(id) => void session.deleteSession(id)}
+            onExportTransfer={(inc) => {
+              const fn = session.exportTransferFile(inc);
+              showToast(`태블릿 이관 파일 저장 완료: ${fn}`);
+            }}
+            onImportTransfer={async (file) => {
+              try {
+                const msg = await session.importTransferFile(file);
+                showToast(msg);
+              } catch (err) {
+                showToast(`이관 파일 오류: ${err instanceof Error ? err.message : '형식 오류'}`);
+              }
+            }}
+            onExportArchive={() => {
+              const fn = session.exportArchiveFile();
+              showToast(`타 반 비교용 익명 아카이브 저장 완료: ${fn}`);
+            }}
+            onImportArchive={async (file) => {
+              try {
+                const msg = await session.importArchiveFile(file);
+                showToast(msg);
+              } catch (err) {
+                showToast(`아카이브 오류: ${err instanceof Error ? err.message : '형식 오류'}`);
+              }
+            }}
+            onClearArchive={() => {
+              void session.clearArchiveEntries();
+              showToast('타 반/과년도 비교 아카이브를 해제했습니다.');
+            }}
             apiKey={session.apiKey}
             onApiKeyChange={session.setApiKey}
             apiKeyCheckStatus={session.apiKeyCheckStatus}
             onCheckApiKey={session.checkApiKey}
             config={session.config}
             onConfigChange={session.setConfig}
+            onApplyCustomRedactTerms={(terms) => void session.applyCustomRedactTerms(terms)}
             reports={session.reports}
             identities={session.identities}
             similarityAlerts={session.similarityAlerts}
             showRealNames={session.showRealNames}
             isParsingFiles={session.isParsingFiles}
+            isRunningOcr={session.isRunningOcr}
             parseFeedback={session.parseFeedback}
             restoredFromDb={session.restoredFromDb}
             analysisProgress={session.analysisProgress}
             stats={session.stats}
             onUploadFiles={session.uploadFiles}
-            onLoadDemo={handleLoadDemoAndSwitch}
+            onRunScannedPdfOcr={(opts) => void session.runScannedPdfOcrAll(opts)}
+            onLoadDemo={() => void handleLoadDemoAndSwitch()}
             onStartGemini={session.startGeminiAnalysis}
             onPauseGemini={session.pauseGeminiAnalysis}
             onGenerateLocalFallback={session.generateLocalFallbackCards}
@@ -271,7 +379,7 @@ export function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={handleLoadDemoAndSwitch}
+                    onClick={() => void handleLoadDemoAndSwitch()}
                     className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
                   >
                     샘플 10건 불러오기
@@ -279,7 +387,6 @@ export function App() {
                 </div>
               </div>
             ) : (
-              /* 좌측 학생 큐(30%) + 우측 태블릿 구두 면담 카드(70%) */
               <div className="grid grid-cols-1 gap-4 lg:h-[calc(100dvh-96px)] lg:grid-cols-12">
                 <div className="lg:col-span-4 xl:col-span-3 lg:h-full lg:overflow-hidden">
                   <StudentQueueSidebar
@@ -303,6 +410,7 @@ export function App() {
                 <div className="lg:col-span-8 xl:col-span-9 lg:h-full lg:overflow-hidden">
                   {selectedReport && (
                     <OralInterviewCard
+                      config={session.config}
                       report={selectedReport}
                       identity={session.identities[selectedReport.anonId]}
                       probeCard={session.probeCards[selectedReport.anonId]}
@@ -314,12 +422,28 @@ export function App() {
                         ).relatedAlerts
                       }
                       showRealNames={session.showRealNames}
+                      hasApiKey={Boolean(session.apiKey.trim())}
+                      regeneratingQuestionKey={session.regeneratingQuestionKey}
                       onScoreChange={session.updateQuestionScore}
                       onVerdictChange={session.updateFinalVerdict}
                       onNoteChange={session.updateTeacherNote}
                       onToggleCompleted={session.toggleCompleted}
                       onRecordDuration={session.recordInterviewDuration}
+                      onEditQuestionText={(anonId, qId, text) => {
+                        session.editQuestionText(anonId, qId, text);
+                        showToast(`${anonId} ${qId} 질문 수정이 저장되었습니다.`);
+                      }}
+                      onRegenerateQuestion={async (anonId, qId) => {
+                        const msg = await session.regenerateOneQuestion(anonId, qId);
+                        showToast(msg);
+                      }}
                       onOpenSimilarityAlert={(alert) => setActiveDiffAlert(alert)}
+                      onOpenStudentModal={(payload) => setStudentModalPayload(payload)}
+                      onBroadcastStudentDisplay={displaySync.broadcast}
+                      onOpenExternalStudentWindow={() => {
+                        displaySync.openExternalStudentWindow();
+                        showToast('학생용 보조 창을 열었습니다. 교사 화면과 실시간 동기화됩니다.');
+                      }}
                       onPrevStudent={session.selectPrevStudent}
                       onNextStudent={session.selectNextStudent}
                       onGenerateFallbackForMissing={session.generateLocalFallbackCards}
@@ -332,7 +456,7 @@ export function App() {
         )}
       </main>
 
-      {/* 내부 복붙 병렬 대조 네이티브 모달 */}
+      {/* 내부/아카이브 복붙 병렬 대조 네이티브 모달 */}
       <SimilarityDiffModal
         alert={activeDiffAlert}
         identities={session.identities}
@@ -342,6 +466,41 @@ export function App() {
           session.setSelectedAnonId(anonId);
           setActiveView('interview');
         }}
+      />
+
+      {/* 단일 태블릿용 학생 열람 전용 질문 화면 모달 */}
+      <StudentQuestionViewModal
+        open={Boolean(studentModalPayload)}
+        payload={studentModalPayload}
+        onClose={() => setStudentModalPayload(null)}
+        onOpenExternalWindow={() => {
+          displaySync.openExternalStudentWindow();
+          setStudentModalPayload(null);
+        }}
+      />
+
+      {/* 학급 이해도 인사이트 & 세특·성장 피드백 초안 모달 */}
+      <ClassInsightsModal
+        open={insightsOpen}
+        config={session.config}
+        reports={session.sortedReports}
+        identities={session.identities}
+        probeCards={session.probeCards}
+        gradingRecords={session.gradingRecords}
+        feedbackDrafts={session.feedbackDrafts}
+        selectedAnonId={selectedReport?.anonId ?? null}
+        showRealNames={session.showRealNames}
+        isGeneratingFeedback={session.isGeneratingFeedback}
+        onClose={() => setInsightsOpen(false)}
+        onGenerateSingleFeedback={async (anonId) => {
+          const msg = await session.generateFeedbackForStudent(anonId);
+          showToast(msg);
+        }}
+        onGenerateBatchFeedback={async () => {
+          const msg = await session.generateFeedbackForAllCompleted();
+          showToast(msg);
+        }}
+        onDownloadIndividualZip={() => void handleExportIndividualZip()}
       />
 
       {/* A4 인쇄 전용 기록지 */}
