@@ -9,6 +9,7 @@ import {
   FileArchive,
   FileSpreadsheet,
   FileText,
+  KeyRound,
   Mic,
   Moon,
   Printer,
@@ -18,6 +19,7 @@ import {
   Trash2,
   WifiOff,
 } from 'lucide-react';
+import { ApiKeyModal } from './components/ApiKeyModal';
 import { ClassInsightsModal } from './components/ClassInsightsModal';
 import { GroupReportModal } from './components/GroupReportModal';
 import { OralInterviewCard } from './components/OralInterviewCard';
@@ -70,6 +72,7 @@ function TeacherWorkspaceApp() {
   const [piiPreviewOpen, setPiiPreviewOpen] = useState(false);
   const [rosterOpen, setRosterOpen] = useState(false);
   const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
   const [exportToast, setExportToast] = useState<string>('');
   const [isExportingHwpx, setIsExportingHwpx] = useState(false);
 
@@ -251,6 +254,25 @@ function TeacherWorkspaceApp() {
 
             <button
               type="button"
+              onClick={() => setApiKeyModalOpen(true)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                session.apiKeyCheckStatus.state === 'ok'
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : session.apiKey.trim()
+                    ? 'border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                    : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              {session.apiKeyCheckStatus.state === 'ok'
+                ? 'API 키 연결됨'
+                : session.apiKey.trim()
+                  ? 'API 키 설정됨'
+                  : 'API 키 설정'}
+            </button>
+
+            <button
+              type="button"
               onClick={cycleTheme}
               aria-label={`화면 테마 전환 (현재: ${themeLabel})`}
               title="라이트 → 고대비(햇빛 교실) → 다크 모드 전환"
@@ -410,9 +432,7 @@ function TeacherWorkspaceApp() {
               showToast('타 반/과년도 비교 아카이브를 해제했습니다.');
             }}
             apiKey={session.apiKey}
-            onApiKeyChange={session.setApiKey}
-            apiKeyCheckStatus={session.apiKeyCheckStatus}
-            onCheckApiKey={session.checkApiKey}
+            onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             config={session.config}
             onConfigChange={session.setConfig}
             onApplyCustomRedactTerms={(terms) => void session.applyCustomRedactTerms(terms)}
@@ -650,6 +670,16 @@ function TeacherWorkspaceApp() {
           showToast(msg);
           setActiveView('interview');
         }}
+      />
+
+      {/* Gemini API 키 입력·발급 안내·연결 테스트 오버레이 팝업 */}
+      <ApiKeyModal
+        open={apiKeyModalOpen}
+        apiKey={session.apiKey}
+        apiKeyCheckStatus={session.apiKeyCheckStatus}
+        onApiKeyChange={session.setApiKey}
+        onCheckApiKey={session.checkApiKey}
+        onClose={() => setApiKeyModalOpen(false)}
       />
 
       {/* A4 인쇄 전용 기록지 */}

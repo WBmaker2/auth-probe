@@ -1,12 +1,10 @@
-import React, { useId, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   BrainCircuit,
   CheckCircle2,
   ClipboardList,
-  Eye,
-  EyeOff,
   FileText,
   KeyRound,
   Loader2,
@@ -48,9 +46,7 @@ interface ReportUploadPanelProps {
   onImportArchive: (file: File) => void;
   onClearArchive: () => void;
   apiKey: string;
-  onApiKeyChange: (key: string) => void;
-  apiKeyCheckStatus: { state: 'idle' | 'checking' | 'ok' | 'error'; message: string };
-  onCheckApiKey: () => void;
+  onOpenApiKeyModal: () => void;
   config: AssignmentConfig;
   onConfigChange: (next: AssignmentConfig) => void;
   onApplyCustomRedactTerms: (terms: string[]) => void;
@@ -104,9 +100,7 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
   onImportArchive,
   onClearArchive,
   apiKey,
-  onApiKeyChange,
-  apiKeyCheckStatus,
-  onCheckApiKey,
+  onOpenApiKeyModal,
   config,
   onConfigChange,
   onApplyCustomRedactTerms,
@@ -138,12 +132,10 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [showKey, setShowKey] = useState(false);
   const [customTermsInput, setCustomTermsInput] = useState(
     (config.customRedactTerms ?? []).join(', ')
   );
   const [skipCoverPageOcr, setSkipCoverPageOcr] = useState(true);
-  const apiKeyInputId = useId();
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -224,218 +216,140 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
         </div>
       </section>
 
-      {/* 2단 구성: 과제 정보(교과 5대 프리셋 + 커스텀 PII) + BYOK API 설정 */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7">
-          <div className="mb-3 flex items-center justify-between">
-            <h3 className="text-base font-bold text-slate-900">1. 수행평가 과제 정보 &amp; 교과 프리셋</h3>
-            <span className="text-xs text-slate-500">질문 초점·기록지(.hwpx) 자동 반영</span>
-          </div>
+      {/* 1. 수행평가 과제 정보 & 교과 5대 프리셋 + 커스텀 PII (API 키 입력은 상단 오버레이 팝업으로 분리) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-bold text-slate-900">1. 수행평가 과제 정보 &amp; 교과 프리셋</h3>
+          <span className="text-xs text-slate-500">질문 초점·기록지(.hwpx) 자동 반영</span>
+        </div>
 
-          {/* 교과·과제 유형 5대 프리셋 */}
-          <div className="mb-4">
-            <p className="mb-1.5 text-xs font-semibold text-slate-600">
-              수행평가 유형 프리셋 (Q1·Q2·Q3 질문 초점 자동 최적화)
-            </p>
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-              {SUBJECT_PRESET_LIST.map((preset) => {
-                const active = config.presetId === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() =>
-                      onConfigChange({
-                        ...config,
-                        presetId: preset.id,
-                        subject: config.subject || preset.defaultSubject,
-                      })
-                    }
-                    className={`rounded-xl border px-2.5 py-2 text-left transition ${
-                      active
-                        ? 'border-indigo-500 bg-indigo-50 text-indigo-900 ring-1 ring-indigo-500/30'
-                        : 'border-slate-200 bg-slate-50/50 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <p className="text-xs font-bold">{preset.label}</p>
-                    <p className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">
-                      {preset.shortDesc}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-xs font-medium text-slate-600">
-              <span>학교명</span>
-              <input
-                type="text"
-                value={config.schoolName}
-                onChange={(e) => onConfigChange({ ...config, schoolName: e.target.value })}
-                placeholder="예: 한빛고등학교"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-              />
-            </label>
-            <label className="space-y-1 text-xs font-medium text-slate-600">
-              <span>교과</span>
-              <input
-                type="text"
-                value={config.subject}
-                onChange={(e) => onConfigChange({ ...config, subject: e.target.value })}
-                placeholder="예: 통합과학, 국어, 사회문화"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-              />
-            </label>
-            <label className="space-y-1 text-xs font-medium text-slate-600">
-              <span>학년 수준 (전문어 기준)</span>
-              <select
-                value={config.grade}
-                onChange={(e) => onConfigChange({ ...config, grade: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-              >
-                <option value="중학교 1학년">중학교 1학년</option>
-                <option value="중학교 2학년">중학교 2학년</option>
-                <option value="중학교 3학년">중학교 3학년</option>
-                <option value="고등학교 1학년">고등학교 1학년</option>
-                <option value="고등학교 2학년">고등학교 2학년</option>
-                <option value="고등학교 3학년">고등학교 3학년</option>
-              </select>
-            </label>
-            <label className="space-y-1 text-xs font-medium text-slate-600">
-              <span>평가 일자</span>
-              <input
-                type="date"
-                value={config.evaluationDate}
-                onChange={(e) => onConfigChange({ ...config, evaluationDate: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-              />
-            </label>
-            <label className="space-y-1 text-xs font-medium text-slate-600 sm:col-span-2">
-              <span>수행평가 과제 주제</span>
-              <input
-                type="text"
-                value={config.assignmentTitle}
-                onChange={(e) => onConfigChange({ ...config, assignmentTitle: e.target.value })}
-                placeholder="예: 생활 속 탄소중립과 친환경 소재 탐구보고서"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-              />
-            </label>
-            <label className="space-y-1 text-xs font-medium text-slate-600">
-              <span>담당 교사 성명</span>
-              <input
-                type="text"
-                value={config.teacherName}
-                onChange={(e) => onConfigChange({ ...config, teacherName: e.target.value })}
-                placeholder="예: 김민수"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-              />
-            </label>
-            <div className="space-y-1 text-xs font-medium text-slate-600">
-              <span>추가 비식별 단어 (동아리·지역명 쉼표 구분)</span>
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={customTermsInput}
-                  onChange={(e) => setCustomTermsInput(e.target.value)}
-                  placeholder="예: 과학동아리, 분당구"
-                  className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-                />
+        {/* 교과·과제 유형 5대 프리셋 */}
+        <div className="mb-4">
+          <p className="mb-1.5 text-xs font-semibold text-slate-600">
+            수행평가 유형 프리셋 (Q1·Q2·Q3 질문 초점 자동 최적화)
+          </p>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+            {SUBJECT_PRESET_LIST.map((preset) => {
+              const active = config.presetId === preset.id;
+              return (
                 <button
+                  key={preset.id}
                   type="button"
-                  onClick={() => {
-                    const terms = customTermsInput
-                      .split(',')
-                      .map((s) => s.trim())
-                      .filter(Boolean);
-                    onApplyCustomRedactTerms(terms);
-                  }}
-                  className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
-                >
-                  마스킹 적용
-                </button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* BYOK Gemini API 키 설정 */}
-        <section className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5">
-          <div className="space-y-3.5">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-base font-bold text-slate-900">
-                <KeyRound className="h-4 w-4 text-indigo-600" />
-                2. Gemini API 키 (BYOK)
-              </h3>
-              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                gemini-3.5-flash-lite
-              </span>
-            </div>
-            <p className="text-xs leading-relaxed text-slate-600">
-              Google AI Studio 무료 API 키를 브라우저 <code className="rounded bg-slate-100 px-1 py-0.5">localStorage</code>에만 저장하며,
-              Interactions API(<code className="rounded bg-slate-100 px-1 py-0.5">store: false</code>)로 서버 보관 없이 익명 분석합니다.
-            </p>
-            <div className="space-y-2">
-              <label htmlFor={apiKeyInputId} className="block text-xs font-medium text-slate-700">
-                Google AI Studio API Key
-              </label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <input
-                    id={apiKeyInputId}
-                    type={showKey ? 'text' : 'password'}
-                    value={apiKey}
-                    onChange={(e) => onApiKeyChange(e.target.value)}
-                    placeholder="AIzaSy..."
-                    autoComplete="off"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50/50 py-2 pl-3 pr-10 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((prev) => !prev)}
-                    aria-label={showKey ? 'API 키 숨기기' : 'API 키 보기'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700"
-                  >
-                    {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={onCheckApiKey}
-                  disabled={apiKeyCheckStatus.state === 'checking'}
-                  className="shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
-                >
-                  {apiKeyCheckStatus.state === 'checking' ? '확인 중…' : '연결 테스트'}
-                </button>
-              </div>
-              {apiKeyCheckStatus.message && (
-                <p
-                  className={`text-xs font-medium ${
-                    apiKeyCheckStatus.state === 'ok'
-                      ? 'text-emerald-700'
-                      : apiKeyCheckStatus.state === 'error'
-                        ? 'text-rose-600'
-                        : 'text-slate-600'
+                  onClick={() =>
+                    onConfigChange({
+                      ...config,
+                      presetId: preset.id,
+                      subject: config.subject || preset.defaultSubject,
+                    })
+                  }
+                  className={`rounded-xl border px-3 py-2 text-left transition ${
+                    active
+                      ? 'border-indigo-500 bg-indigo-50 text-indigo-900 ring-1 ring-indigo-500/30'
+                      : 'border-slate-200 bg-slate-50/50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
-                  {apiKeyCheckStatus.message}
-                </p>
-              )}
+                  <p className="text-xs font-bold">{preset.label}</p>
+                  <p className="mt-0.5 line-clamp-1 text-[10px] text-slate-500">
+                    {preset.shortDesc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="space-y-1 text-xs font-medium text-slate-600">
+            <span>학교명</span>
+            <input
+              type="text"
+              value={config.schoolName}
+              onChange={(e) => onConfigChange({ ...config, schoolName: e.target.value })}
+              placeholder="예: 한빛고등학교"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1 text-xs font-medium text-slate-600">
+            <span>교과</span>
+            <input
+              type="text"
+              value={config.subject}
+              onChange={(e) => onConfigChange({ ...config, subject: e.target.value })}
+              placeholder="예: 통합과학, 국어, 사회문화"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1 text-xs font-medium text-slate-600">
+            <span>학년 수준 (전문어 기준)</span>
+            <select
+              value={config.grade}
+              onChange={(e) => onConfigChange({ ...config, grade: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            >
+              <option value="중학교 1학년">중학교 1학년</option>
+              <option value="중학교 2학년">중학교 2학년</option>
+              <option value="중학교 3학년">중학교 3학년</option>
+              <option value="고등학교 1학년">고등학교 1학년</option>
+              <option value="고등학교 2학년">고등학교 2학년</option>
+              <option value="고등학교 3학년">고등학교 3학년</option>
+            </select>
+          </label>
+          <label className="space-y-1 text-xs font-medium text-slate-600">
+            <span>평가 일자</span>
+            <input
+              type="date"
+              value={config.evaluationDate}
+              onChange={(e) => onConfigChange({ ...config, evaluationDate: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1 text-xs font-medium text-slate-600 sm:col-span-2">
+            <span>수행평가 과제 주제</span>
+            <input
+              type="text"
+              value={config.assignmentTitle}
+              onChange={(e) => onConfigChange({ ...config, assignmentTitle: e.target.value })}
+              placeholder="예: 생활 속 탄소중립과 친환경 소재 탐구보고서"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            />
+          </label>
+          <label className="space-y-1 text-xs font-medium text-slate-600">
+            <span>담당 교사 성명</span>
+            <input
+              type="text"
+              value={config.teacherName}
+              onChange={(e) => onConfigChange({ ...config, teacherName: e.target.value })}
+              placeholder="예: 김민수"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            />
+          </label>
+          <div className="space-y-1 text-xs font-medium text-slate-600">
+            <span>추가 비식별 단어 (쉼표 구분)</span>
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={customTermsInput}
+                onChange={(e) => setCustomTermsInput(e.target.value)}
+                placeholder="예: 과학동아리, 분당구"
+                className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50/50 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const terms = customTermsInput
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  onApplyCustomRedactTerms(terms);
+                }}
+                className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+              >
+                적용
+              </button>
             </div>
           </div>
-
-          <div className="mt-4 rounded-xl bg-slate-50 p-3 text-xs text-slate-600">
-            <p className="font-semibold text-slate-800">v2.0 2단계 고속 배치 + 확장 기능</p>
-            <ul className="mt-1 space-y-0.5 text-[11px] leading-relaxed">
-              <li>• 교과 5대 프리셋 맞춤형 Stage 1(`minimal`) · Stage 2(`medium`)</li>
-              <li>• 스캔 PDF 표지 보호 마스킹 + 멀티모달 OCR 자동 폴백</li>
-              <li>• Web Worker 150건+ 고속 유사도 + 타 반/과년도 아카이브 비교</li>
-              <li>• 구두 확인 기반 학생 성장 피드백 · NEIS 세특 참고 초안 생성</li>
-            </ul>
-          </div>
-        </section>
-      </div>
+        </div>
+      </section>
 
       {/* 수행평가 배점 환산 방식 (독립 배점 / 원점수 × 이해도 비율) */}
       <ScoringRubricPanel
@@ -448,7 +362,7 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              3. 학생 탐구보고서 다건 업로드 (20~150건 · 모둠 보고서 지원)
+              2. 학생 탐구보고서 다건 업로드 (20~150건 · 모둠 보고서 지원)
             </h3>
             <p className="text-xs text-slate-500">
               PDF · HWPX · DOCX · TXT 파일을 끌어다 놓으면 브라우저에서 즉시 텍스트 추출, 실명 마스킹, Web Worker 3-gram 유사도를 계산합니다.
@@ -739,17 +653,27 @@ export const ReportUploadPanel: React.FC<ReportUploadPanelProps> = ({
                         <ShieldCheck className="h-3.5 w-3.5" />
                         전송 전 PII 프리뷰
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => onStartGemini(false)}
-                        disabled={!apiKey.trim()}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-                      >
-                        <Play className="h-4 w-4" />
-                        {stats.cardsReady > 0 && stats.cardsReady < stats.total
-                          ? `이어서 생성 (${stats.total - stats.cardsReady}건 남음)`
-                          : 'Gemini 질문 3종 생성'}
-                      </button>
+                      {!apiKey.trim() ? (
+                        <button
+                          type="button"
+                          onClick={onOpenApiKeyModal}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-indigo-700"
+                        >
+                          <KeyRound className="h-4 w-4" />
+                          API 키 입력 후 Gemini 질문 생성
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onStartGemini(false)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+                        >
+                          <Play className="h-4 w-4" />
+                          {stats.cardsReady > 0 && stats.cardsReady < stats.total
+                            ? `이어서 생성 (${stats.total - stats.cardsReady}건 남음)`
+                            : 'Gemini 질문 3종 생성'}
+                        </button>
+                      )}
                       {stats.cardsReady > 0 && apiKey.trim() && (
                         <button
                           type="button"
